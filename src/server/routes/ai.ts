@@ -130,9 +130,9 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     const matches = findExactFoods(db, name);
     if (matches.length === 1) {
       const food = foodDto(matches[0]);
-      return { name: food.name, amountG, refAmountG: 100, ref: food.per100g, source: "food-catalog", foodId: food.id };
+      return { name: food.name, amount: amountG, refAmount: 100, unit: "g", ref: food.per100g, source: "food-catalog", foodId: food.id };
     }
-    return aiValues ? { name, amountG, refAmountG: 100, ref: aiValues, source: "ai-estimate", foodId: null } : null;
+    return aiValues ? { name, amount: amountG, refAmount: 100, unit: "g", ref: aiValues, source: "ai-estimate", foodId: null } : null;
   };
 
   api.post("/ai/analyze", async (c) => {

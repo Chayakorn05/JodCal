@@ -57,11 +57,14 @@ export const LIMITS = {
   minHealthyBmi: 18.5,
   minAgeForEstimate: 18,
   maxIngredients: 20,
-  maxFavorites: 30,
   historyDays: 366,
   imageMaxBytes: 300 * 1024,
   imageMaxSide: 768,
   imageTargetBytes: 200 * 1024,
 } as const;
+
+export const UNITS = ["g", "serving"] as const;
+/** g = ปริมาณเป็นกรัม, serving = ปริมาณเป็นจำนวนหน่วยบริโภค (เช่น 1 จาน 1 ซอง) */
+export type Unit = (typeof UNITS)[number];
 
 export const KCAL_PER_GRAM = { carb: 4, protein: 4, fat: 9 } as const;

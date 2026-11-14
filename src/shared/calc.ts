@@ -11,16 +11,27 @@ import {
 
 export type Sex = "male" | "female";
 
+/** พลังงานต้องมีเสมอ สารอาหารอื่นที่ไม่รู้เก็บเป็น null ไม่เดาเป็น 0 */
 export interface Nutrients {
+  kcal: number;
+  carbG: number | null;
+  sugarG: number | null;
+  proteinG: number | null;
+  fatG: number | null;
+}
+
+/** ร่างก่อนบันทึก: พลังงานก็อาจยังไม่รู้ */
+export type DraftNutrients = { [K in keyof Nutrients]: number | null };
+
+/** ผลรวม: ค่าที่ไม่รู้นับเป็น 0 และ partial บอกว่าคาร์บ โปรตีน หรือไขมันมีข้อมูลไม่ครบ */
+export interface Totals {
   kcal: number;
   carbG: number;
   sugarG: number;
   proteinG: number;
   fatG: number;
+  partial: boolean;
 }
-
-/** สารอาหารที่ยังไม่รู้ค่าเก็บเป็น null ไม่เดาเป็น 0 (ใช้กับร่างก่อนบันทึกเท่านั้น) */
-export type DraftNutrients = { [K in keyof Nutrients]: number | null };
 
 export function round(n: number, digits = 0): number {
   const f = 10 ** digits;
@@ -106,24 +117,27 @@ export function suggestGoal(
 }
 
 /** สารอาหารจริง = สารอาหารอ้างอิง × (ปริมาณที่กิน ÷ ปริมาณอ้างอิง) ค่า null คงเป็น null */
-export function scaleNutrients<T extends DraftNutrients>(ref: T, refAmountG: number, amountG: number): T {
+export function scaleNutrients<T extends DraftNutrients>(ref: T, refAmount: number, amount: number): T {
   const out = {} as Record<string, number | null>;
   for (const k of NUTRIENT_KEYS) {
     const v = ref[k];
-    out[k] = v == null ? null : round((v * amountG) / refAmountG, 2);
+    out[k] = v == null ? null : round((v * amount) / refAmount, 2);
   }
   return out as T;
 }
 
-export function sumNutrients(list: Nutrients[]): Nutrients {
-  const total: Nutrients = { kcal: 0, carbG: 0, sugarG: 0, proteinG: 0, fatG: 0 };
-  for (const n of list) for (const k of NUTRIENT_KEYS) total[k] += n[k];
+export function sumNutrients(list: (DraftNutrients | Totals)[]): Totals {
+  const total: Totals = { kcal: 0, carbG: 0, sugarG: 0, proteinG: 0, fatG: 0, partial: false };
+  for (const n of list) {
+    for (const k of NUTRIENT_KEYS) total[k] += n[k] ?? 0;
+    if (("partial" in n && n.partial) || n.carbG == null || n.proteinG == null || n.fatG == null) total.partial = true;
+  }
   for (const k of NUTRIENT_KEYS) total[k] = round(total[k], 2);
   return total;
 }
 
-export function isComplete(n: DraftNutrients): n is Nutrients {
-  return NUTRIENT_KEYS.every((k) => n[k] != null);
+export function hasEnergy(n: DraftNutrients): n is Nutrients {
+  return n.kcal != null;
 }
 
 /** พลังงานที่เผา = MET × 3.5 × น้ำหนัก ÷ 200 × นาที */

@@ -1,8 +1,8 @@
 // กฎตรวจข้อมูลชุดเดียว ใช้ร่วมกันทั้งหน้าเว็บและ API
 import { z } from "zod";
-import { ACTIVITY_LEVELS, EXERCISES, GOAL_MODES, INGREDIENT_SOURCES, LIMITS, MEAL_TYPES } from "./constants";
-import type { DraftNutrients, GoalTargets, Nutrients, Sex } from "./calc";
-import type { ActivityLevel, ExerciseKind, GoalMode, IngredientSource, MealType } from "./constants";
+import { ACTIVITY_LEVELS, EXERCISES, GOAL_MODES, INGREDIENT_SOURCES, LIMITS, MEAL_TYPES, UNITS } from "./constants";
+import type { DraftNutrients, GoalTargets, Nutrients, Sex, Totals } from "./calc";
+import type { ActivityLevel, ExerciseKind, GoalMode, IngredientSource, MealType, Unit } from "./constants";
 import { isValidDate } from "./dates";
 
 z.config(z.locales.th());
@@ -41,25 +41,25 @@ export const goalSchema = z.discriminatedUnion("source", [
   z.object({
     source: z.literal("custom"),
     ...goalBase,
+    // กรอกเองแค่พลังงาน ระบบแบ่งคาร์บ โปรตีน ไขมันตามโหมดให้
     kcal: z.number().int().min(LIMITS.goalKcalMin).max(LIMITS.goalKcalMax),
-    carbG: num(0, 2500),
-    proteinG: num(0, 2500),
-    fatG: num(0, 1200),
   }),
 ]);
 
 export const nutrientsSchema = z.object({
   kcal: num(0, 20000),
-  carbG: num(0, 5000),
-  sugarG: num(0, 5000),
-  proteinG: num(0, 5000),
-  fatG: num(0, 5000),
+  carbG: num(0, 5000).nullable(),
+  sugarG: num(0, 5000).nullable(),
+  proteinG: num(0, 5000).nullable(),
+  fatG: num(0, 5000).nullable(),
 });
 
 export const ingredientSchema = z.object({
   name: nameSchema,
-  amountG: num(0.1, 5000),
-  refAmountG: num(0.1, 5000),
+  // ปริมาณที่กิน และปริมาณอ้างอิงของ ref อยู่ในหน่วยเดียวกัน (unit)
+  amount: num(0.1, 5000),
+  refAmount: num(0.1, 5000),
+  unit: z.enum(UNITS).default("g"),
   ref: nutrientsSchema,
   source: z.enum(INGREDIENT_SOURCES),
   foodId: z.string().max(40).nullable().default(null),
@@ -74,12 +74,6 @@ export const mealSchema = z.object({
   mealType: mealTypeSchema,
   date: dateSchema,
   imageId: imageIdSchema.nullable().default(null),
-  ingredients: ingredientsSchema,
-});
-
-export const favoriteSchema = z.object({
-  name: nameSchema,
-  mealType: mealTypeSchema,
   ingredients: ingredientsSchema,
 });
 
@@ -107,7 +101,6 @@ export type WeightLogInput = z.infer<typeof weightLogSchema>;
 export type GoalInput = z.infer<typeof goalSchema>;
 export type IngredientInput = z.input<typeof ingredientSchema>;
 export type MealInput = z.input<typeof mealSchema>;
-export type FavoriteInput = z.input<typeof favoriteSchema>;
 export type ExerciseInput = z.infer<typeof exerciseSchema>;
 
 // ---------- รูปแบบข้อมูลที่ API ส่งกลับ ----------
@@ -137,8 +130,9 @@ export interface Me {
 
 export interface IngredientDto {
   name: string;
-  amountG: number;
-  refAmountG: number;
+  amount: number;
+  refAmount: number;
+  unit: Unit;
   ref: Nutrients;
   nutrients: Nutrients;
   source: IngredientSource;
@@ -151,8 +145,14 @@ export interface MealDto {
   mealType: MealType;
   date: string;
   imageId: string | null;
-  totals: Nutrients;
+  totals: Totals;
   ingredients: IngredientDto[];
+}
+
+/** มื้อที่บันทึกซ้ำบ่อย: meal คือครั้งล่าสุด count คือจำนวนครั้งที่เคยบันทึกชื่อนี้ */
+export interface FrequentMeal {
+  meal: MealDto;
+  count: number;
 }
 
 export interface ExerciseDto {
@@ -177,21 +177,17 @@ export interface FoodDto {
   name: string;
   aliases: string[];
   per100g: Nutrients;
+  /** หน่วยบริโภคตามธรรมชาติ เช่น 1 ฟอง ประมาณ 50 กรัม (ค่าโดยประมาณ) */
+  serving: { label: string; grams: number } | null;
   sourceNote: string;
-}
-
-export interface FavoriteDto {
-  id: string;
-  name: string;
-  mealType: MealType;
-  ingredients: IngredientInput[];
 }
 
 /** ส่วนประกอบที่ยังเป็นร่าง (จาก AI หรือฐานข้อมูล) สารอาหารอาจยังเป็น null */
 export interface DraftIngredient {
   name: string;
-  amountG: number;
-  refAmountG: number;
+  amount: number;
+  refAmount: number;
+  unit: Unit;
   ref: DraftNutrients;
   source: IngredientSource;
   foodId: string | null;
@@ -207,7 +203,7 @@ export interface DailySummary {
   date: string;
   meals: MealDto[];
   exercises: ExerciseDto[];
-  totals: Nutrients;
+  totals: Totals;
   burnedKcal: number;
   goal: GoalTargets | null;
   /** เป้าหมาย − ที่กิน ไม่หักการออกกำลังกาย เพราะตัวคูณกิจกรรมรวมไว้แล้ว */

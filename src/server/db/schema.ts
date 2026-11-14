@@ -1,7 +1,7 @@
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { Sex } from "../../shared/calc";
-import type { ExerciseKind, IngredientSource, MealType } from "../../shared/constants";
-import type { GoalSettings, IngredientInput } from "../../shared/schemas";
+import type { ExerciseKind, IngredientSource, MealType, Unit } from "../../shared/constants";
+import type { GoalSettings } from "../../shared/schemas";
 
 const userRef = () =>
   text("user_id")
@@ -68,18 +68,20 @@ export const mealIngredients = sqliteTable(
       .references(() => meals.id, { onDelete: "cascade" }),
     position: integer("position").notNull(),
     name: text("name").notNull(),
-    amountG: real("amount_g").notNull(),
-    refAmountG: real("ref_amount_g").notNull(),
+    amount: real("amount_g").notNull(),
+    refAmount: real("ref_amount_g").notNull(),
+    // g = amount และ refAmount เป็นกรัม, serving = เป็นจำนวนหน่วยบริโภค
+    unit: text("unit").$type<Unit>().notNull().default("g"),
     refKcal: real("ref_kcal").notNull(),
-    refCarbG: real("ref_carb_g").notNull(),
-    refSugarG: real("ref_sugar_g").notNull(),
-    refProteinG: real("ref_protein_g").notNull(),
-    refFatG: real("ref_fat_g").notNull(),
+    refCarbG: real("ref_carb_g"),
+    refSugarG: real("ref_sugar_g"),
+    refProteinG: real("ref_protein_g"),
+    refFatG: real("ref_fat_g"),
     kcal: real("kcal").notNull(),
-    carbG: real("carb_g").notNull(),
-    sugarG: real("sugar_g").notNull(),
-    proteinG: real("protein_g").notNull(),
-    fatG: real("fat_g").notNull(),
+    carbG: real("carb_g"),
+    sugarG: real("sugar_g"),
+    proteinG: real("protein_g"),
+    fatG: real("fat_g"),
     source: text("source").$type<IngredientSource>().notNull(),
     foodId: text("food_id"),
   },
@@ -111,21 +113,10 @@ export const foods = sqliteTable("foods", {
   sugarG: real("sugar_g").notNull(),
   proteinG: real("protein_g").notNull(),
   fatG: real("fat_g").notNull(),
+  servingLabel: text("serving_label"),
+  servingG: real("serving_g"),
   sourceNote: text("source_note").notNull(),
 });
-
-export const favorites = sqliteTable(
-  "favorites",
-  {
-    id: text("id").primaryKey(),
-    userId: userRef(),
-    name: text("name").notNull(),
-    mealType: text("meal_type").$type<MealType>().notNull(),
-    ingredients: text("ingredients", { mode: "json" }).$type<IngredientInput[]>().notNull(),
-    createdAt: integer("created_at").notNull(),
-  },
-  (t) => [index("favorites_user").on(t.userId)],
-);
 
 export const aiQuota = sqliteTable(
   "ai_quota",

@@ -6,18 +6,17 @@ import path from "node:path";
 import { scaleNutrients, sumNutrients, type Nutrients } from "../../shared/calc";
 import { LIMITS } from "../../shared/constants";
 import {
-  favoriteSchema,
   imageIdSchema,
   imageUploadSchema,
   mealSchema,
-  type FavoriteDto,
   type FoodDto,
+  type FrequentMeal,
   type IngredientDto,
   type MealDto,
 } from "../../shared/schemas";
 import type { z } from "zod";
 import type { Db } from "../db/client";
-import { favorites, foods, mealIngredients, meals, type FoodRow, type IngredientRow, type MealRow } from "../db/schema";
+import { foods, mealIngredients, meals, type FoodRow, type IngredientRow, type MealRow } from "../db/schema";
 import { assertLoggableDate, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
 
 type MealData = z.output<typeof mealSchema>;
@@ -35,6 +34,7 @@ export const foodDto = (f: FoodRow): FoodDto => ({
   name: f.name,
   aliases: f.aliases,
   per100g: per100g(f),
+  serving: f.servingLabel && f.servingG ? { label: f.servingLabel, grams: f.servingG } : null,
   sourceNote: f.sourceNote,
 });
 
@@ -53,8 +53,9 @@ export function findExactFoods(db: Db, name: string): FoodRow[] {
 
 const ingredientDto = (r: IngredientRow): IngredientDto => ({
   name: r.name,
-  amountG: r.amountG,
-  refAmountG: r.refAmountG,
+  amount: r.amount,
+  refAmount: r.refAmount,
+  unit: r.unit,
   ref: { kcal: r.refKcal, carbG: r.refCarbG, sugarG: r.refSugarG, proteinG: r.refProteinG, fatG: r.refFatG },
   nutrients: { kcal: r.kcal, carbG: r.carbG, sugarG: r.sugarG, proteinG: r.proteinG, fatG: r.fatG },
   source: r.source,
@@ -92,21 +93,23 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   /** server คำนวณสารอาหารใหม่เสมอ และใช้ค่าจากฐานข้อมูลอาหารแทนค่าที่หน้าเว็บส่งมา */
   const buildIngredients = (mealId: string, input: MealData["ingredients"]) => {
     const rows = input.map((ing, position) => {
-      let { ref, refAmountG } = ing;
+      let { ref, refAmount, unit } = ing;
       if (ing.source === "food-catalog") {
         const food = ing.foodId ? db.select().from(foods).where(eq(foods.id, ing.foodId)).get() : undefined;
         if (!food) throw new HttpError(400, "food-not-found", `ไม่พบ "${ing.name}" ในฐานข้อมูลอาหาร`);
         ref = per100g(food);
-        refAmountG = 100;
+        refAmount = 100;
+        unit = "g";
       }
-      const n = scaleNutrients(ref, refAmountG, ing.amountG);
+      const n = scaleNutrients(ref, refAmount, ing.amount);
       return {
         id: randomUUID(),
         mealId,
         position,
         name: ing.name,
-        amountG: ing.amountG,
-        refAmountG,
+        amount: ing.amount,
+        refAmount,
+        unit,
         refKcal: ref.kcal,
         refCarbG: ref.carbG,
         refSugarG: ref.sugarG,
@@ -155,6 +158,28 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       .offset((page - 1) * size)
       .all();
     return c.json({ meals: loadMeals(db, rows.slice(0, size)), hasMore: rows.length > size });
+  });
+
+  // มื้อที่บันทึกบ่อย: นับจากชื่อมื้อใน 200 รายการล่าสุด คืนครั้งล่าสุดของแต่ละชื่อ
+  api.get("/meals/frequent", (c) => {
+    const recent = db
+      .select()
+      .from(meals)
+      .where(eq(meals.userId, c.get("user").id))
+      .orderBy(desc(meals.date), desc(meals.createdAt))
+      .limit(200)
+      .all();
+    const groups = new Map<string, { row: MealRow; count: number; order: number }>();
+    recent.forEach((row, order) => {
+      const key = row.name.trim().toLowerCase();
+      const g = groups.get(key);
+      if (g) g.count++;
+      else groups.set(key, { row, count: 1, order });
+    });
+    const top = [...groups.values()].sort((a, b) => b.count - a.count || a.order - b.order).slice(0, 8);
+    const loaded = loadMeals(db, top.map((g) => g.row));
+    const frequent: FrequentMeal[] = top.map((g, i) => ({ meal: loaded[i], count: g.count }));
+    return c.json({ frequent });
   });
 
   api.post("/meals", async (c) => {
@@ -244,37 +269,5 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       .limit(30)
       .all();
     return c.json({ foods: rows.map(foodDto) });
-  });
-
-  // ---------- เมนูโปรด: เก็บที่ server จึงซิงก์ข้ามเครื่อง และรับส่วนประกอบได้ทุกแหล่งที่มา ----------
-
-  const listFavorites = (userId: string): FavoriteDto[] =>
-    db
-      .select()
-      .from(favorites)
-      .where(eq(favorites.userId, userId))
-      .orderBy(desc(favorites.createdAt))
-      .all()
-      .map((f) => ({ id: f.id, name: f.name, mealType: f.mealType, ingredients: f.ingredients }));
-
-  api.get("/favorites", (c) => c.json({ favorites: listFavorites(c.get("user").id) }));
-
-  api.post("/favorites", async (c) => {
-    const input = await parseBody(c, favoriteSchema);
-    const userId = c.get("user").id;
-    if (listFavorites(userId).length >= LIMITS.maxFavorites)
-      throw new HttpError(400, "favorites-full", `เก็บเมนูโปรดได้สูงสุด ${LIMITS.maxFavorites} รายการ`);
-    db.insert(favorites).values({ id: randomUUID(), userId, ...input, createdAt: Date.now() }).run();
-    return c.json({ favorites: listFavorites(userId) }, 201);
-  });
-
-  api.delete("/favorites/:id", (c) => {
-    const userId = c.get("user").id;
-    const res = db
-      .delete(favorites)
-      .where(and(eq(favorites.id, c.req.param("id")), eq(favorites.userId, userId)))
-      .run();
-    if (res.changes === 0) throw notFound();
-    return c.json({ favorites: listFavorites(userId) });
   });
 }
