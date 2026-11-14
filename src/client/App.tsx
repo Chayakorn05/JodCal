@@ -7,6 +7,7 @@ import { Auth } from "./pages/Auth";
 import { Home } from "./pages/Home";
 import { Log } from "./pages/Log";
 import { Progress } from "./pages/Progress";
+import { Setup } from "./pages/Setup";
 
 const PAGES = [
   { id: "home", label: "หน้าแรก", icon: "◎" },
@@ -41,6 +42,7 @@ export function App() {
   const [page, setPage] = useState<PageId>(pageFromHash);
   const [date, setDate] = useState(localToday);
   const [editing, setEditing] = useState<MealDto | null>(null);
+  const [skipSetup, setSkipSetup] = useState(false);
 
   useEffect(() => {
     api<Me>("GET", "/auth/me").then(setMe, () => setMe(null));
@@ -56,6 +58,10 @@ export function App() {
 
   if (me === undefined) return <p className="splash">กำลังโหลด…</p>;
   if (me === null) return <Auth onDone={setMe} />;
+
+  // บัญชีใหม่ที่ยังไม่มีข้อมูลร่างกาย: พาไปตั้งค่าครั้งแรกก่อน
+  const needsSetup = me.sex == null || me.age == null || me.heightCm == null || me.weightKg == null;
+  if (needsSetup && !skipSetup) return <Setup me={me} onDone={setMe} onSkip={() => setSkipSetup(true)} />;
 
   const go = (p: PageId) => {
     window.location.hash = `/${p}`;

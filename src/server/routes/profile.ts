@@ -1,7 +1,7 @@
 import { and, asc, eq, gte } from "drizzle-orm";
 import type { Hono } from "hono";
 import { randomUUID } from "node:crypto";
-import { bmi, GOAL_BLOCK_MESSAGES, loseModeBlock, suggestGoal, type GoalTargets } from "../../shared/calc";
+import { bmi, GOAL_BLOCK_MESSAGES, loseModeBlock, macrosFromKcal, suggestGoal, type GoalTargets } from "../../shared/calc";
 import { LIMITS } from "../../shared/constants";
 import { addDays, latestDateOnEarth } from "../../shared/dates";
 import { goalSchema, profileSchema, weightLogSchema, type WeightLogDto } from "../../shared/schemas";
@@ -39,7 +39,7 @@ export function registerProfileRoutes(api: Hono<AppEnv>, deps: Deps) {
     } else {
       const block = loseModeBlock(input.mode, weightKg, u.heightCm, input.targetWeightKg);
       if (block) throw new HttpError(400, block, GOAL_BLOCK_MESSAGES[block]);
-      targets = { kcal: input.kcal, carbG: input.carbG, proteinG: input.proteinG, fatG: input.fatG };
+      targets = macrosFromKcal(input.kcal, input.mode);
     }
 
     const user = db

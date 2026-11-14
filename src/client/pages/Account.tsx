@@ -86,12 +86,7 @@ function GoalForm() {
   const [activity, setActivity] = useState<ActivityLevel>(s?.activity ?? "moderate");
   const [targetWeightKg, setTarget] = useState<number | null>(s?.targetWeightKg ?? null);
   const [source, setSource] = useState<"suggested" | "custom">(s?.source ?? "suggested");
-  const [custom, setCustom] = useState({
-    kcal: me.goal?.kcal ?? null,
-    carbG: me.goal?.carbG ?? null,
-    proteinG: me.goal?.proteinG ?? null,
-    fatG: me.goal?.fatG ?? null,
-  });
+  const [customKcal, setCustomKcal] = useState<number | null>(me.goal?.kcal ?? null);
   const [saved, setSaved] = useState(false);
   const { busy, error, run } = useAction();
 
@@ -113,9 +108,9 @@ function GoalForm() {
     const ok = await run(async () => {
       const base = refresh && s ? { mode: s.mode, activity: s.activity, targetWeightKg: s.targetWeightKg } : { mode, activity, targetWeightKg };
       const parsed = goalSchema.safeParse(
-        refresh || source === "suggested" ? { source: "suggested", ...base } : { source: "custom", ...base, ...custom },
+        refresh || source === "suggested" ? { source: "suggested", ...base } : { source: "custom", ...base, kcal: customKcal },
       );
-      if (!parsed.success) throw new Error("กรอกเป้าหมายให้ครบ: พลังงาน 1,000–10,000 kcal และสารอาหารเป็นกรัม");
+      if (!parsed.success) throw new Error("เป้าหมายพลังงานต้องเป็นจำนวนเต็ม 1,000–10,000 kcal");
       setMe(await api<Me>("PUT", "/goals", parsed.data));
       notifyChanged();
     });
@@ -186,20 +181,12 @@ function GoalForm() {
           <Notice>{GOAL_BLOCK_MESSAGES[suggestion.reason]}</Notice>
         )
       ) : (
-        <div className="cols four">
-          <Field label="kcal">
-            <Num value={custom.kcal} step={1} onChange={(kcal) => setCustom({ ...custom, kcal })} />
+        <>
+          <Field label="เป้าหมายพลังงานต่อวัน (kcal)">
+            <Num value={customKcal} step={1} min={1000} max={10000} onChange={setCustomKcal} />
           </Field>
-          <Field label="คาร์บ (g)">
-            <Num value={custom.carbG} onChange={(carbG) => setCustom({ ...custom, carbG })} />
-          </Field>
-          <Field label="โปรตีน (g)">
-            <Num value={custom.proteinG} onChange={(proteinG) => setCustom({ ...custom, proteinG })} />
-          </Field>
-          <Field label="ไขมัน (g)">
-            <Num value={custom.fatG} onChange={(fatG) => setCustom({ ...custom, fatG })} />
-          </Field>
-        </div>
+          <p className="hint">ระบบแบ่งคาร์บ โปรตีน และไขมันให้ตามสัดส่วนของโหมดที่เลือก</p>
+        </>
       )}
       <Notice>{error}</Notice>
       {saved && <Notice kind="ok">บันทึกเป้าหมายแล้ว</Notice>}

@@ -48,16 +48,16 @@ const readyUser = async (signUp: ReturnType<typeof setup>["signUp"], email = "a@
   return call;
 };
 
-const rice = (amountG: number) => ({
+const rice = (amount: number) => ({
   name: "ข้าวสวย",
-  amountG,
-  refAmountG: 100,
+  amount,
+  refAmount: 100,
   // ค่าหลอกจากหน้าเว็บ server ต้องใช้ค่าจากฐานข้อมูลแทน
   ref: { kcal: 1, carbG: 1, sugarG: 1, proteinG: 1, fatG: 1 },
   source: "food-catalog",
   foodId: "seed-1",
 });
-const manual = { name: "แกงบ้าน", amountG: 200, refAmountG: 100, ref: { kcal: 80, carbG: 5, sugarG: 2, proteinG: 6, fatG: 4 }, source: "manual" };
+const manual = { name: "แกงบ้าน", amount: 200, refAmount: 100, ref: { kcal: 80, carbG: 5, sugarG: 2, proteinG: 6, fatG: 4 }, source: "manual" };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -119,9 +119,10 @@ describe("โปรไฟล์ น้ำหนัก และเป้าห�
 
     const blocked = await call("PUT", "/goals", { ...goal, mode: "lose", targetWeightKg: 50 });
     expect(blocked.json.error.code).toBe("target-bmi-too-low");
-    const custom = { source: "custom", mode: "lose", activity: "low", targetWeightKg: 50, kcal: 1500, carbG: 150, proteinG: 90, fatG: 50 };
+    const custom = { source: "custom", mode: "lose", activity: "low", targetWeightKg: 50, kcal: 1500 };
     expect((await call("PUT", "/goals", custom)).json.error.code).toBe("target-bmi-too-low");
-    expect((await call("PUT", "/goals", { ...custom, targetWeightKg: 65 })).json.goal.kcal).toBe(1500);
+    // กรอกเองแค่พลังงาน ระบบแบ่งสารอาหารตามโหมดลดน้ำหนัก (45 / 25 / 30)
+    expect((await call("PUT", "/goals", { ...custom, targetWeightKg: 65 })).json.goal).toMatchObject({ kcal: 1500, carbG: 169, proteinG: 94, fatG: 50 });
   });
 });
 
@@ -133,7 +134,7 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     const meal = { name: "ข้าวแกง", mealType: "lunch", date: today, imageId: null, ingredients: [rice(150), manual] };
 
     const created = (await call("POST", "/meals", meal)).json;
-    expect(created.ingredients[0]).toMatchObject({ refAmountG: 100, ref: { kcal: 130 }, nutrients: { kcal: 195, carbG: 42.3 } });
+    expect(created.ingredients[0]).toMatchObject({ refAmount: 100, ref: { kcal: 130 }, nutrients: { kcal: 195, carbG: 42.3 } });
     expect(created.totals.kcal).toBe(355);
 
     expect((await other("PUT", `/meals/${created.id}`, meal)).status).toBe(404);
@@ -184,12 +185,54 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect(week[0]).toMatchObject({ kcal: 0, burnedKcal: 0 });
   });
 
-  it("เมนูโปรดเก็บที่ server และรับส่วนประกอบจากฐานข้อมูลอาหาร", async () => {
+  it("บันทึกด่วนด้วยพลังงานอย่างเดียว: สารอาหารอื่นเป็น null และผลรวมถูกทำเครื่องหมายว่าไม่ครบ", async () => {
     const { signUp } = setup();
     const call = await readyUser(signUp);
-    const saved = (await call("POST", "/favorites", { name: "ข้าวเปล่า", mealType: "lunch", ingredients: [rice(150)] })).json.favorites;
-    expect(saved[0].ingredients[0].source).toBe("food-catalog");
-    expect((await call("DELETE", `/favorites/${saved[0].id}`)).json.favorites).toHaveLength(0);
+    const quick = {
+      name: "ข้าวมันไก่",
+      amount: 1,
+      refAmount: 1,
+      unit: "serving",
+      ref: { kcal: 600, carbG: null, sugarG: null, proteinG: null, fatG: null },
+      source: "manual",
+    };
+    const meal = (await call("POST", "/meals", { name: "ข้าวมันไก่", mealType: "lunch", date: today, imageId: null, ingredients: [quick] })).json;
+    expect(meal.ingredients[0]).toMatchObject({ unit: "serving", nutrients: { kcal: 600, carbG: null } });
+    expect(meal.totals).toMatchObject({ kcal: 600, carbG: 0, partial: true });
+
+    // อาหารจากฐานข้อมูลคิดเป็นกรัมเสมอ แม้หน้าเว็บส่งหน่วยอื่นมา
+    const full = (await call("POST", "/meals", { name: "ข้าว", mealType: "lunch", date: today, imageId: null, ingredients: [{ ...rice(100), unit: "serving" }] })).json;
+    expect(full.ingredients[0].unit).toBe("g");
+    expect(full.totals.partial).toBe(false);
+
+    const day = (await call("GET", `/summary/daily?date=${today}`)).json;
+    expect(day.totals).toMatchObject({ kcal: 730, carbG: 28.2, partial: true });
+    expect((await call("GET", `/summary/weekly?date=${today}`)).json.days[6]).toMatchObject({ kcal: 730, carbG: 28.2 });
+
+    const noEnergy = { ...quick, ref: { ...quick.ref, kcal: null } };
+    expect((await call("POST", "/meals", { name: "x", mealType: "lunch", date: today, imageId: null, ingredients: [noEnergy] })).status).toBe(400);
+  });
+
+  it("กินบ่อย: เรียงตามจำนวนครั้ง และคืนครั้งล่าสุดของแต่ละชื่อ", async () => {
+    const { signUp } = setup();
+    const call = await readyUser(signUp);
+    const log = (name: string, grams: number) =>
+      call("POST", "/meals", { name, mealType: "lunch", date: today, imageId: null, ingredients: [rice(grams)] });
+    await log("ข้าวเปล่า", 100);
+    await log("ข้าวต้ม", 100);
+    await log("ข้าวเปล่า", 200);
+    const { frequent } = (await call("GET", "/meals/frequent")).json;
+    expect(frequent.map((f: any) => [f.meal.name, f.count])).toEqual([["ข้าวเปล่า", 2], ["ข้าวต้ม", 1]]);
+    expect(frequent[0].meal.ingredients[0].amount).toBe(200);
+  });
+
+  it("ฐานข้อมูลอาหารบอกหน่วยบริโภคเมื่อมี", async () => {
+    const { signUp } = setup();
+    const call = await signUp("a@example.com");
+    const foods = (await call("GET", "/foods/search?q=" + encodeURIComponent("ไข่ต้ม"))).json.foods;
+    expect(foods[0].serving).toEqual({ label: "ฟอง", grams: 50 });
+    const chicken = (await call("GET", "/foods/search?q=" + encodeURIComponent("อกไก่"))).json.foods;
+    expect(chicken[0].serving).toBeNull();
   });
 
   it("ค้นฐานข้อมูลอาหารด้วยชื่อหรือ alias", async () => {

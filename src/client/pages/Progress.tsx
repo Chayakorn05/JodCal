@@ -65,9 +65,8 @@ export function Progress() {
       </section>
 
       <section className="card">
-        <h2>น้ำหนักและ BMI ย้อนหลัง 1 ปี</h2>
+        <h2>น้ำหนักย้อนหลัง 1 ปี</h2>
         <LineChart title="น้ำหนัก (กก.)" unit="กก." data={list.map((l) => ({ date: l.date, value: l.weightKg }))} />
-        {list.length > 0 && <LineChart title="BMI" unit="" data={list.map((l) => ({ date: l.date, value: l.bmi }))} />}
         {list.length > 0 && (
           <details>
             <summary>ดูเป็นตาราง ({list.length} รายการ)</summary>
@@ -109,31 +108,6 @@ export function Progress() {
               เฉลี่ยวันที่มีบันทึก{" "}
               <strong>{logged.length ? fmt(logged.reduce((s, d) => s + d.kcal, 0) / logged.length) : 0} kcal</strong> ({logged.length} จาก 7 วัน)
             </p>
-            <details>
-              <summary>ดูเป็นตาราง</summary>
-              <table>
-                <thead>
-                  <tr>
-                    <th>วัน</th>
-                    <th>กิน</th>
-                    <th>เผา</th>
-                    <th>ค / ป / ข (g)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {days.map((d) => (
-                    <tr key={d.date}>
-                      <td>{formatThaiDate(d.date)}</td>
-                      <td>{fmt(d.kcal)}</td>
-                      <td>{fmt(d.burnedKcal)}</td>
-                      <td>
-                        {fmt(d.carbG)} / {fmt(d.proteinG)} / {fmt(d.fatG)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </details>
           </>
         )}
       </section>

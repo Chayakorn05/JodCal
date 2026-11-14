@@ -37,8 +37,6 @@ export function Home() {
                   <dd>{fmt(data.goal.kcal)}</dd>
                   <dt>กินแล้ว</dt>
                   <dd>{fmt(data.totals.kcal)}</dd>
-                  <dt>เผาผลาญ</dt>
-                  <dd>{fmt(data.burnedKcal)}</dd>
                 </dl>
               </div>
             ) : (
@@ -57,8 +55,9 @@ export function Home() {
             <Meter label="คาร์บ" value={data.totals.carbG} goal={data.goal?.carbG ?? null} unit="g" />
             <Meter label="โปรตีน" value={data.totals.proteinG} goal={data.goal?.proteinG ?? null} unit="g" />
             <Meter label="ไขมัน" value={data.totals.fatG} goal={data.goal?.fatG ?? null} unit="g" />
-            <Meter label="น้ำตาล" value={data.totals.sugarG} goal={null} unit="g" />
-            {data.goal && <p className="hint">ยอดคงเหลือไม่หักการออกกำลังกาย เพราะเป้าหมายรวมระดับกิจกรรมไว้แล้ว</p>}
+            {data.totals.partial && (
+              <p className="hint">บางมื้อบันทึกไว้แค่พลังงาน ตัวเลขคาร์บ โปรตีน และไขมันจึงนับเฉพาะมื้อที่มีข้อมูล</p>
+            )}
           </section>
 
           <section className="card">
@@ -81,7 +80,8 @@ export function Home() {
                         <div className="grow">
                           <strong>{m.name}</strong>
                           <span className="muted">
-                            {fmt(m.totals.kcal)} kcal · ค {fmt(m.totals.carbG)} · ป {fmt(m.totals.proteinG)} · ข {fmt(m.totals.fatG)} g
+                            {fmt(m.totals.kcal)} kcal
+                            {!m.totals.partial && ` · คาร์บ ${fmt(m.totals.carbG)} · โปรตีน ${fmt(m.totals.proteinG)} · ไขมัน ${fmt(m.totals.fatG)} g`}
                           </span>
                         </div>
                         <button className="link" onClick={() => edit(m)}>
@@ -99,8 +99,14 @@ export function Home() {
           </section>
 
           <section className="card">
-            <h2>ออกกำลังกาย</h2>
+            <div className="row-between">
+              <h2>ออกกำลังกาย</h2>
+              {data.burnedKcal > 0 && <span className="muted">เผาผลาญรวม {fmt(data.burnedKcal)} kcal</span>}
+            </div>
             {data.exercises.length === 0 && <p className="muted">ยังไม่มีบันทึกออกกำลังกาย</p>}
+            {data.goal && data.burnedKcal > 0 && (
+              <p className="hint">พลังงานที่เผาไม่ถูกบวกคืนในยอดคงเหลือ เพราะเป้าหมายรวมระดับกิจกรรมไว้แล้ว</p>
+            )}
             <ul className="list">
               {data.exercises.map((e: ExerciseDto) => (
                 <li key={e.id}>

@@ -599,3 +599,105 @@ th {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+/* ตั้งค่าครั้งแรกและตัวเลือกแบบการ์ด */
+.choices {
+  display: grid;
+  gap: 8px;
+}
+.choices button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  text-align: left;
+  padding: 10px 14px;
+}
+.choices button span {
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+.choices [aria-checked="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.auth .card h2 {
+  margin-top: 4px;
+}
+
+/* หน้าบันทึกอาหาร */
+.inline-date {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inline-date input {
+  width: auto;
+}
+.quick {
+  display: flex;
+  gap: 8px;
+}
+.quick input[type="number"] {
+  width: 88px;
+  flex: none;
+}
+.quick .grow {
+  min-width: 0;
+}
+.ing-amount {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ing-amount .amount {
+  width: 88px;
+  flex: none;
+  text-align: right;
+}
+.ing-amount select {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+}
+.ing-kcal {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.ref-kcal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+.ref-kcal input {
+  width: 110px;
+  flex: none;
+  text-align: right;
+}
+.ref-kcal.missing input {
+  border-color: var(--danger);
+}
+.ing details summary {
+  font-size: 0.85rem;
+  padding: 4px 0;
+}
+.ing .nutrient-grid {
+  grid-template-columns: repeat(4, 1fr);
+}
+@media (max-width: 400px) {
+  .quick {
+    flex-wrap: wrap;
+  }
+  .quick .grow {
+    flex-basis: 100%;
+  }
+  .quick button {
+    flex: 1;
+  }
+  .ing .nutrient-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

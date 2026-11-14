@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ export function openDb(file: string) {
   migrate(db, { migrationsFolder });
   db.insert(schema.foods)
     .values(
-      FOOD_SEED.map(([name, aliases, [kcal, carbG, sugarG, proteinG, fatG]], i) => ({
+      FOOD_SEED.map(([name, aliases, [kcal, carbG, sugarG, proteinG, fatG], serving], i) => ({
         id: `seed-${i + 1}`,
         name,
         aliases,
@@ -24,10 +25,27 @@ export function openDb(file: string) {
         sugarG,
         proteinG,
         fatG,
+        servingLabel: serving?.[0] ?? null,
+        servingG: serving?.[1] ?? null,
         sourceNote: SEED_SOURCE,
       })),
     )
-    .onConflictDoNothing()
+    // รายการเริ่มต้นอัปเดตตามโค้ดทุกครั้งที่เปิดระบบ
+    .onConflictDoUpdate({
+      target: schema.foods.id,
+      set: {
+        name: sql`excluded.name`,
+        aliases: sql`excluded.aliases`,
+        kcal: sql`excluded.kcal`,
+        carbG: sql`excluded.carb_g`,
+        sugarG: sql`excluded.sugar_g`,
+        proteinG: sql`excluded.protein_g`,
+        fatG: sql`excluded.fat_g`,
+        servingLabel: sql`excluded.serving_label`,
+        servingG: sql`excluded.serving_g`,
+        sourceNote: sql`excluded.source_note`,
+      },
+    })
     .run();
   return db;
 }
