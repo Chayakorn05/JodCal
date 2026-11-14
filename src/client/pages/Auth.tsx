@@ -1,0 +1,53 @@
+import { useState, type FormEvent } from "react";
+import { loginSchema, registerSchema, type Me } from "../../shared/schemas";
+import { api } from "../api";
+import { Field, Notice, useAction } from "../ui";
+
+export function Auth({ onDone }: { onDone: (me: Me) => void }) {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [form, setForm] = useState({ email: "", password: "", name: "" });
+  const { busy, error, setError, run } = useAction();
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = (mode === "login" ? loginSchema : registerSchema).safeParse(form);
+    if (!parsed.success) return setError(parsed.error.issues[0].message);
+    run(async () => onDone(await api<Me>("POST", `/auth/${mode}`, parsed.data)));
+  };
+
+  return (
+    <main className="auth">
+      <h1>JodCal</h1>
+      <p className="muted">บันทึกอาหาร ออกกำลังกาย และน้ำหนักในที่เดียว</p>
+      <form className="card" onSubmit={submit}>
+        <h2>{mode === "login" ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}</h2>
+        {mode === "register" && (
+          <Field label="ชื่อ">
+            <input value={form.name} onChange={set("name")} maxLength={80} autoComplete="name" required />
+          </Field>
+        )}
+        <Field label="อีเมล">
+          <input type="email" value={form.email} onChange={set("email")} maxLength={254} autoComplete="email" required />
+        </Field>
+        <Field label={mode === "register" ? "รหัสผ่าน (8 ตัวขึ้นไป)" : "รหัสผ่าน"}>
+          <input
+            type="password"
+            value={form.password}
+            onChange={set("password")}
+            maxLength={128}
+            autoComplete={mode === "login" ? "current-password" : "new-password"}
+            required
+          />
+        </Field>
+        <Notice>{error}</Notice>
+        <button className="primary" disabled={busy}>
+          {mode === "login" ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}
+        </button>
+        <button type="button" className="link" onClick={() => (setMode(mode === "login" ? "register" : "login"), setError(""))}>
+          {mode === "login" ? "ยังไม่มีบัญชี? สมัครสมาชิก" : "มีบัญชีแล้ว? เข้าสู่ระบบ"}
+        </button>
+      </form>
+    </main>
+  );
+}

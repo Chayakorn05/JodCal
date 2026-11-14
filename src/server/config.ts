@@ -1,0 +1,48 @@
+export interface AiConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  timeoutMs: number;
+}
+
+export interface Config {
+  port: number;
+  dataDir: string;
+  /** ถ้าตั้งไว้ คำขอที่แก้ข้อมูลต้องมี Origin ตรงค่านี้ ถ้าไม่ตั้งจะเทียบกับ Host */
+  appOrigin: string | null;
+  secureCookies: boolean;
+  timeZone: string;
+  sessionTtlMs: number;
+  loginLimit: { max: number; windowMs: number };
+  aiBurstLimit: { max: number; windowMs: number };
+  aiDailyLimit: number;
+  /** null = ไม่ได้ตั้งค่า AI ฟีเจอร์นี้ปิดเอง ส่วนอื่นใช้ได้ตามปกติ */
+  ai: AiConfig | null;
+}
+
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const production = env.NODE_ENV === "production";
+  const ai =
+    env.AI_BASE_URL && env.AI_API_KEY && env.AI_MODEL
+      ? {
+          baseUrl: env.AI_BASE_URL.replace(/\/+$/, ""),
+          apiKey: env.AI_API_KEY,
+          model: env.AI_MODEL,
+          timeoutMs: clamp(Number(env.AI_TIMEOUT_MS) || 45_000, 1_000, 60_000),
+        }
+      : null;
+  return {
+    port: Number(env.API_PORT) || 3001,
+    dataDir: env.DATA_DIR || "./data",
+    appOrigin: env.APP_ORIGIN || null,
+    secureCookies: production,
+    timeZone: env.APP_TIMEZONE || "Asia/Bangkok",
+    sessionTtlMs: 30 * 60_000,
+    loginLimit: { max: 20, windowMs: 15 * 60_000 },
+    aiBurstLimit: { max: 10, windowMs: 15 * 60_000 },
+    aiDailyLimit: 50,
+    ai,
+  };
+}

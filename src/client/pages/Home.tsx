@@ -1,0 +1,124 @@
+import { EXERCISES, MEAL_TYPES, type MealType } from "../../shared/constants";
+import type { DailySummary, ExerciseDto, MealDto } from "../../shared/schemas";
+import { api, fmt, notifyChanged, useData } from "../api";
+import { useApp } from "../App";
+import { DateNav, Meter, Notice } from "../ui";
+
+export function Home() {
+  const { date, setDate, setEditing, go } = useApp();
+  const { data, error } = useData(() => api<DailySummary>("GET", `/summary/daily?date=${date}`), [date]);
+
+  const remove = async (kind: "meals" | "exercises", id: string, name: string) => {
+    if (!window.confirm(`ลบ "${name}" ใช่ไหม`)) return;
+    await api("DELETE", `/${kind}/${id}`).catch((e) => window.alert(e.message));
+    notifyChanged();
+  };
+  const edit = (m: MealDto) => {
+    setEditing(m);
+    go("log");
+  };
+
+  return (
+    <>
+      <DateNav date={date} onChange={setDate} />
+      <Notice>{error}</Notice>
+      {data && data.date === date && (
+        <>
+          <section className="card">
+            {data.goal ? (
+              <div className="hero">
+                <div>
+                  <span className="muted">{data.remainingKcal! >= 0 ? "เหลืออีก" : "เกินเป้า"}</span>
+                  <strong className="big">{fmt(Math.abs(data.remainingKcal!))}</strong>
+                  <span className="muted">kcal</span>
+                </div>
+                <dl>
+                  <dt>เป้าหมาย</dt>
+                  <dd>{fmt(data.goal.kcal)}</dd>
+                  <dt>กินแล้ว</dt>
+                  <dd>{fmt(data.totals.kcal)}</dd>
+                  <dt>เผาผลาญ</dt>
+                  <dd>{fmt(data.burnedKcal)}</dd>
+                </dl>
+              </div>
+            ) : (
+              <div className="hero">
+                <div>
+                  <span className="muted">กินแล้ว</span>
+                  <strong className="big">{fmt(data.totals.kcal)}</strong>
+                  <span className="muted">kcal</span>
+                </div>
+                <p className="muted">
+                  ยังไม่ได้ตั้งเป้าหมาย <a href="#/account">ตั้งเป้าหมายพลังงาน</a>
+                </p>
+              </div>
+            )}
+            <Meter label="พลังงาน" value={data.totals.kcal} goal={data.goal?.kcal ?? null} unit="kcal" />
+            <Meter label="คาร์บ" value={data.totals.carbG} goal={data.goal?.carbG ?? null} unit="g" />
+            <Meter label="โปรตีน" value={data.totals.proteinG} goal={data.goal?.proteinG ?? null} unit="g" />
+            <Meter label="ไขมัน" value={data.totals.fatG} goal={data.goal?.fatG ?? null} unit="g" />
+            <Meter label="น้ำตาล" value={data.totals.sugarG} goal={null} unit="g" />
+            {data.goal && <p className="hint">ยอดคงเหลือไม่หักการออกกำลังกาย เพราะเป้าหมายรวมระดับกิจกรรมไว้แล้ว</p>}
+          </section>
+
+          <section className="card">
+            <div className="row-between">
+              <h2>อาหาร</h2>
+              <a className="button small" href="#/log">
+                เพิ่ม
+              </a>
+            </div>
+            {data.meals.length === 0 && <p className="muted">ยังไม่มีบันทึกอาหารของวันนี้</p>}
+            {(Object.keys(MEAL_TYPES) as MealType[]).map((type) => {
+              const list = data.meals.filter((m) => m.mealType === type);
+              return list.length ? (
+                <div key={type}>
+                  <h3>{MEAL_TYPES[type]}</h3>
+                  <ul className="list">
+                    {list.map((m) => (
+                      <li key={m.id}>
+                        {m.imageId && <img src={`/api/images/${m.imageId}`} alt="" loading="lazy" />}
+                        <div className="grow">
+                          <strong>{m.name}</strong>
+                          <span className="muted">
+                            {fmt(m.totals.kcal)} kcal · ค {fmt(m.totals.carbG)} · ป {fmt(m.totals.proteinG)} · ข {fmt(m.totals.fatG)} g
+                          </span>
+                        </div>
+                        <button className="link" onClick={() => edit(m)}>
+                          แก้ไข
+                        </button>
+                        <button className="link danger" onClick={() => remove("meals", m.id, m.name)}>
+                          ลบ
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null;
+            })}
+          </section>
+
+          <section className="card">
+            <h2>ออกกำลังกาย</h2>
+            {data.exercises.length === 0 && <p className="muted">ยังไม่มีบันทึกออกกำลังกาย</p>}
+            <ul className="list">
+              {data.exercises.map((e: ExerciseDto) => (
+                <li key={e.id}>
+                  <div className="grow">
+                    <strong>{EXERCISES[e.activity].label}</strong>
+                    <span className="muted">
+                      {e.minutes} นาที · {fmt(e.kcal)} kcal
+                    </span>
+                  </div>
+                  <button className="link danger" onClick={() => remove("exercises", e.id, EXERCISES[e.activity].label)}>
+                    ลบ
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
