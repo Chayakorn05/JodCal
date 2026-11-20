@@ -767,3 +767,22 @@ dialog.confirm::backdrop {
   flex-direction: column;
   gap: 12px;
 }
+
+/* ปุ่มสแกนอาหาร */
+.card.scan {
+  gap: 8px;
+}
+.scan-button {
+  min-height: 60px;
+  font-size: 1.1rem;
+  gap: 10px;
+}
+.scan-button.disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.segmented button {
+  white-space: nowrap;
+  padding-left: 4px;
+  padding-right: 4px;
+}

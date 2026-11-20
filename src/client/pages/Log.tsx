@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { exerciseKcal, round, scaleNutrients, sumNutrients } from "../../shared/calc";
 import {
   EXERCISES,
@@ -23,7 +23,7 @@ import {
 import { api, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
 import { compressImage } from "../image";
-import { Field, Notice, Num, useAction } from "../ui";
+import { Field, Icon, Notice, Num, useAction } from "../ui";
 
 type Serving = { label: string; grams: number };
 /** ร่างส่วนประกอบในฟอร์ม: amount ว่างได้ระหว่างพิมพ์ และจำหน่วยบริโภคของอาหารจากฐานข้อมูลไว้แปลงเป็นกรัม */
@@ -78,6 +78,8 @@ function MealTab() {
   const [detailed, setDetailed] = useState(editing != null);
   // มื้อที่โหลดเข้าฟอร์มละเอียด: มื้อที่กำลังแก้ไข หรือมื้อเก่าที่เลือก "ปรับก่อนบันทึก"
   const [template, setTemplate] = useState<MealDto | null>(editing);
+  // รูปที่เพิ่งสแกน: เปิดฟอร์มละเอียดแล้ววิเคราะห์ทันที scanId ทำให้สแกนใหม่ได้ฟอร์มใหม่เสมอ
+  const [scan, setScan] = useState<{ id: number; photo: string } | null>(null);
 
   useEffect(() => {
     if (!editing) return;
@@ -90,7 +92,15 @@ function MealTab() {
   const leaveBuilder = () => {
     setEditing(null);
     setTemplate(null);
+    setScan(null);
     setDetailed(false);
+  };
+
+  const startScan = (photo: string) => {
+    setTemplate(null);
+    setScan({ id: Date.now(), photo });
+    setDetailed(true);
+    window.scrollTo({ top: 0 });
   };
 
   return (
@@ -111,15 +121,17 @@ function MealTab() {
 
       {detailed ? (
         <Builder
-          key={`${editing?.id ?? "new"}:${template?.id ?? ""}`}
+          key={`${editing?.id ?? "new"}:${template?.id ?? ""}:${scan?.id ?? ""}`}
           mealType={mealType}
           mealDate={mealDate}
           template={template}
           editing={editing}
+          initialPhoto={scan?.photo ?? null}
           onClose={leaveBuilder}
         />
       ) : (
         <>
+          {me.aiEnabled && <ScanButton onPhoto={startScan} />}
           <QuickAdd mealType={mealType} mealDate={mealDate} />
           <Frequent
             mealType={mealType}
@@ -131,11 +143,32 @@ function MealTab() {
             }}
           />
           <button className="button" onClick={() => setDetailed(true)}>
-            ใส่ส่วนประกอบทีละอย่าง{me.aiEnabled ? " หรือวิเคราะห์จากรูป" : ""}
+            ใส่ส่วนประกอบทีละอย่าง
           </button>
         </>
       )}
     </>
+  );
+}
+
+/** ปุ่มหลักของหน้าบันทึก: ถ่ายหรือเลือกรูป ย่อรูป แล้วส่งต่อให้ฟอร์มวิเคราะห์ */
+function ScanButton({ onPhoto }: { onPhoto: (photo: string) => void }) {
+  const { busy, error, run } = useAction();
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) run(async () => onPhoto(await compressImage(file)));
+  };
+  return (
+    <section className="card scan">
+      <label className={`button primary scan-button${busy ? " disabled" : ""}`}>
+        <Icon name="camera" size={26} />
+        {busy ? "กำลังเตรียมรูป…" : "สแกนอาหารจากรูป"}
+        <input type="file" accept="image/*" hidden disabled={busy} onChange={pick} />
+      </label>
+      <p className="hint">ถ่ายรูปมื้อนี้หรือเลือกจากคลังภาพ AI จะแยกเมนูและปริมาณให้ คุณตรวจแก้ได้ก่อนบันทึก</p>
+      <Notice>{error}</Notice>
+    </section>
   );
 }
 
@@ -335,16 +368,19 @@ interface BuilderProps {
   mealDate: string;
   template: MealDto | null;
   editing: MealDto | null;
+  /** รูปจากปุ่มสแกน: วิเคราะห์ทันทีเมื่อเปิดฟอร์ม */
+  initialPhoto: string | null;
   onClose: () => void;
 }
 
 /** ฟอร์มละเอียด: ประกอบมื้อจากส่วนประกอบทีละอย่าง ใช้ตอนแก้ไขมื้อ ปรับมื้อเก่า หรือวิเคราะห์จากรูป */
-function Builder({ mealType, mealDate, template, editing, onClose }: BuilderProps) {
+function Builder({ mealType, mealDate, template, editing, initialPhoto, onClose }: BuilderProps) {
   const { me, setDate, go } = useApp();
   const [name, setName] = useState(template?.name ?? "");
   const [items, setItems] = useState<Draft[]>(() => (template ? toInput(template).map((i) => draft(i)) : []));
   const [imageId, setImageId] = useState<string | null>(editing?.imageId ?? null);
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<string | null>(initialPhoto);
+  const [analyzing, setAnalyzing] = useState(false);
   const [query, setQuery] = useState("");
   const [foods, setFoods] = useState<FoodDto[]>([]);
   const [info, setInfo] = useState("");
@@ -383,19 +419,42 @@ function Builder({ mealType, mealDate, template, editing, onClose }: BuilderProp
   const ready = items.length > 0 && items.every((i) => i.amount != null && i.amount > 0 && i.ref.kcal != null);
   const totals = sumNutrients(items.map((i) => scaleNutrients(i.ref, i.refAmount, i.amount ?? 0)));
 
+  const doAnalyze = async (img: string, dishName?: string) => {
+    setInfo("");
+    setAnalyzing(true);
+    try {
+      const r = await api<AnalyzeResult>("POST", "/ai/analyze", { imageBase64: img, dishName });
+      setName(r.dishName);
+      setItems(r.ingredients.map((i) => draft(i)));
+      setInfo(`AI ประมาณให้แล้ว กรุณาตรวจปริมาณก่อนบันทึก (โควตาวันนี้เหลือ ${r.quotaRemaining} ครั้ง)`);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
   const pickPhoto = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) run(async () => (setPhoto(await compressImage(file)), setImageId(null)));
+    if (!file) return;
+    run(async () => {
+      const img = await compressImage(file);
+      setPhoto(img);
+      setImageId(null);
+      // ยังไม่มีส่วนประกอบ: วิเคราะห์ให้เลย ถ้ามีแล้วให้ผู้ใช้กดเองเพื่อไม่ทับสิ่งที่แก้ไว้
+      if (me.aiEnabled && items.length === 0) await doAnalyze(img);
+    });
   };
 
-  const analyze = () =>
-    run(async () => {
-      const r = await api<AnalyzeResult>("POST", "/ai/analyze", { imageBase64: photo, dishName: name.trim() || undefined });
-      setName(r.dishName);
-      setItems(r.ingredients.map((i) => draft(i)));
-      setInfo(`AI ประมาณให้แล้ว กรุณาตรวจและแก้ก่อนบันทึก (โควตาวันนี้เหลือ ${r.quotaRemaining} ครั้ง)`);
-    });
+  const analyze = () => photo && run(() => doAnalyze(photo, name.trim() || undefined));
+
+  // รูปจากปุ่มสแกน: วิเคราะห์ครั้งเดียวตอนเปิดฟอร์ม (ref กันเรียกซ้ำตอน StrictMode ใน dev)
+  const scanned = useRef(false);
+  useEffect(() => {
+    if (!initialPhoto || !me.aiEnabled || scanned.current) return;
+    scanned.current = true;
+    run(() => doAnalyze(initialPhoto));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const askAi = () =>
     run(async () => add(draft((await api<{ ingredient: DraftIngredient }>("POST", "/ai/estimate", { name: query.trim() })).ingredient)));
@@ -420,7 +479,7 @@ function Builder({ mealType, mealDate, template, editing, onClose }: BuilderProp
   return (
     <section className="card">
       <div className="row-between">
-        <h2>{editing ? "แก้ไขมื้ออาหาร" : "ใส่ส่วนประกอบ"}</h2>
+        <h2>{editing ? "แก้ไขมื้ออาหาร" : initialPhoto ? "สแกนอาหาร" : "ใส่ส่วนประกอบ"}</h2>
         <button className="link" onClick={onClose}>
           {editing ? "ยกเลิกการแก้ไข" : "กลับไปบันทึกด่วน"}
         </button>
@@ -443,11 +502,15 @@ function Builder({ mealType, mealDate, template, editing, onClose }: BuilderProp
             )}
             {photo && me.aiEnabled && (
               <button type="button" className="primary" disabled={busy} onClick={analyze}>
-                {busy ? "กำลังวิเคราะห์…" : "วิเคราะห์ด้วย AI"}
+                {analyzing ? "กำลังวิเคราะห์…" : items.length ? "วิเคราะห์อีกครั้ง" : "วิเคราะห์ด้วย AI"}
               </button>
             )}
           </div>
-          {photo && <p className="hint">ถ้า AI เดาชื่อเมนูผิด แก้ชื่อด้านล่างแล้วกดวิเคราะห์อีกครั้งได้</p>}
+          {analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลาประมาณ 10 วินาที</Notice>}
+          {photo && !analyzing && items.length > 0 && (
+            <p className="hint">ถ้า AI เดาชื่อเมนูผิด แก้ชื่อด้านล่างแล้วกดวิเคราะห์อีกครั้งได้</p>
+          )}
+          {photo && !analyzing && error && <p className="hint">กรอกส่วนประกอบเองด้านล่างได้ รูปยังอยู่และจะถูกบันทึกไปกับมื้อ</p>}
         </div>
       )}
 
