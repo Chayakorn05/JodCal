@@ -80,6 +80,23 @@ describe("บัญชีและ session", () => {
     expect((await call("GET", "/auth/me")).status).toBe(401);
   });
 
+  it("เปลี่ยนรหัสผ่าน: ต้องใช้รหัสเดิม และออกจากระบบเครื่องอื่น", async () => {
+    const { client, signUp } = setup();
+    const phone = await signUp("a@example.com");
+    const laptop = client();
+    await laptop("POST", "/auth/login", { email: "a@example.com", password: "password123" });
+
+    const wrong = await phone("POST", "/auth/password", { currentPassword: "nope-nope", newPassword: "new-password-1" });
+    expect(wrong.json.error.code).toBe("bad-current-password");
+    expect((await phone("POST", "/auth/password", { currentPassword: "password123", newPassword: "short" })).status).toBe(400);
+
+    expect((await phone("POST", "/auth/password", { currentPassword: "password123", newPassword: "new-password-1" })).status).toBe(200);
+    expect((await phone("GET", "/auth/me")).status).toBe(200);
+    expect((await laptop("GET", "/auth/me")).status).toBe(401);
+    expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "password123" })).status).toBe(401);
+    expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "new-password-1" })).status).toBe(200);
+  });
+
   it("จำกัดจำนวนครั้งที่ล็อกอิน", async () => {
     const { client } = setup({ loginLimit: { max: 2, windowMs: 60_000 } });
     const call = client();
@@ -166,6 +183,18 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     const meal = (await call("POST", "/meals", { name: "ข้าว", mealType: "dinner", date: today, imageId, ingredients: [rice(100)] })).json;
     await call("DELETE", `/meals/${meal.id}`);
     expect((await call("GET", `/images/${imageId}`)).status).toBe(404);
+  });
+
+  it("แก้ไขออกกำลังกาย: คิดพลังงานใหม่จากน้ำหนัก ณ ตอนบันทึก และแก้ได้เฉพาะเจ้าของ", async () => {
+    const { signUp } = setup();
+    const call = await readyUser(signUp);
+    const other = await signUp("b@example.com");
+    const ex = (await call("POST", "/exercises", { activity: "run", minutes: 30, date: today })).json;
+    await call("PUT", "/weight-logs", { date: today, weightKg: 90 });
+
+    const edited = (await call("PUT", `/exercises/${ex.id}`, { activity: "yoga", minutes: 60, date: today })).json;
+    expect(edited).toMatchObject({ activity: "yoga", minutes: 60, weightKg: 70, kcal: 184 });
+    expect((await other("PUT", `/exercises/${ex.id}`, { activity: "run", minutes: 10, date: today })).status).toBe(404);
   });
 
   it("สรุปรายวัน: เหลือ = เป้าหมาย − ที่กิน ไม่หักการออกกำลังกาย", async () => {

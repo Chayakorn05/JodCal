@@ -36,11 +36,20 @@ export function latestDateOnEarth(now = new Date()): string {
   return new Date(now.getTime() + 14 * 3600_000).toISOString().slice(0, 10);
 }
 
-export function formatThaiDate(date: string): string {
+/** เช่น "ศ. 14 พ.ย." และต่อท้ายปี พ.ศ. เมื่อไม่ใช่ปีเดียวกับวันนี้ */
+export function formatThaiDate(date: string, today = localToday()): string {
   return new Date(`${date}T00:00:00Z`).toLocaleDateString("th-TH", {
     timeZone: "UTC",
     weekday: "short",
     day: "numeric",
     month: "short",
+    year: date.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric",
   });
+}
+
+/** วันนี้ / เมื่อวาน / วันที่แบบไทย */
+export function relativeThaiDate(date: string, today = localToday()): string {
+  if (date === today) return "วันนี้";
+  if (date === addDays(today, -1)) return "เมื่อวาน";
+  return formatThaiDate(date, today);
 }

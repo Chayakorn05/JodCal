@@ -23,14 +23,25 @@ const pointerX = (e: PointerEvent<SVGSVGElement>) => {
 };
 
 /** กราฟเส้นชุดข้อมูลเดียว ชื่อกราฟบอกชุดข้อมูลแล้วจึงไม่มี legend */
-export function LineChart({ data, unit, title }: { data: { date: string; value: number }[]; unit: string; title: string }) {
+export function LineChart({
+  data,
+  unit,
+  title,
+  target = null,
+}: {
+  data: { date: string; value: number }[];
+  unit: string;
+  title: string;
+  /** ค่าเป้าหมาย วาดเป็นเส้นประแนวนอน */
+  target?: number | null;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   if (data.length === 0) return <p className="muted">ยังไม่มีข้อมูล</p>;
 
   const time = (d: string) => Date.parse(`${d}T00:00:00Z`);
   const t0 = time(data[0].date);
   const span = time(data[data.length - 1].date) - t0 || 1;
-  const values = data.map((d) => d.value);
+  const values = [...data.map((d) => d.value), ...(target != null ? [target] : [])];
   const lo = Math.min(...values);
   const hi = Math.max(...values);
   const pad = (hi - lo || 1) * 0.15;
@@ -71,6 +82,14 @@ export function LineChart({ data, unit, title }: { data: { date: string; value: 
             <text className="axis" x={W - PAD.r} y={H - 6} textAnchor="end">
               {formatThaiDate(last.date).replace(/^\S+\s/, "")}
             </text>
+          )}
+          {target != null && (
+            <>
+              <line className="goal" x1={PAD.l} x2={W - PAD.r} y1={y(target)} y2={y(target)} />
+              <text className="axis strong" x={PAD.l + 4} y={y(target) - 5}>
+                เป้า {n(target)}
+              </text>
+            </>
           )}
           <polyline className="line" points={pts.map((p) => `${p.x},${p.y}`).join(" ")} />
           {pts.length <= 31 && pts.map((p) => <circle key={p.date} className="dot" cx={p.x} cy={p.y} r={pts.length <= 12 ? 4 : 2.5} />)}

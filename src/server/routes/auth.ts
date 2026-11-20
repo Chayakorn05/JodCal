@@ -1,11 +1,11 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { and, desc, eq, gt, lt } from "drizzle-orm";
+import { and, desc, eq, gt, lt, ne } from "drizzle-orm";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { bmi } from "../../shared/calc";
-import { loginSchema, registerSchema, type Me } from "../../shared/schemas";
+import { changePasswordSchema, loginSchema, registerSchema, type Me } from "../../shared/schemas";
 import type { Db } from "../db/client";
 import { sessions, users, weightLogs, type UserRow } from "../db/schema";
 import { createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
@@ -156,6 +156,24 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
   };
 
   api.get("/auth/me", requireAuth, (c) => c.json(toMe(deps, c.get("user"))));
+
+  // เปลี่ยนรหัสผ่าน: ต้องยืนยันรหัสเดิม แล้วออกจากระบบทุกเครื่องยกเว้นเครื่องนี้
+  api.post("/auth/password", requireAuth, async (c) => {
+    const input = await parseBody(c, changePasswordSchema);
+    const user = c.get("user");
+    throttle(c, user.email);
+    if (!(await verifyPassword(input.currentPassword, user.passwordHash)))
+      throw new HttpError(400, "bad-current-password", "รหัสผ่านปัจจุบันไม่ถูกต้อง");
+    const passwordHash = await hashPassword(input.newPassword);
+    db.update(users)
+      .set({ passwordHash })
+      .where(eq(users.id, user.id))
+      .run();
+    db.delete(sessions)
+      .where(and(eq(sessions.userId, user.id), ne(sessions.id, c.get("sessionId"))))
+      .run();
+    return c.json({ ok: true });
+  });
 
   api.post("/auth/logout", requireAuth, (c) => {
     db.delete(sessions).where(eq(sessions.id, c.get("sessionId"))).run();

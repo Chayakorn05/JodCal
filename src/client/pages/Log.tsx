@@ -10,7 +10,7 @@ import {
   type MealType,
   type Unit,
 } from "../../shared/constants";
-import { formatThaiDate, localToday } from "../../shared/dates";
+import { localToday, relativeThaiDate } from "../../shared/dates";
 import {
   exerciseSchema,
   mealSchema,
@@ -140,7 +140,7 @@ function MealTab() {
 }
 
 const savedText = (name: string, kcal: number, date: string) =>
-  `บันทึก "${name}" ${fmt(kcal)} kcal ลงวันที่ ${date === localToday() ? "วันนี้" : formatThaiDate(date)} แล้ว`;
+  `บันทึก "${name}" ${fmt(kcal)} kcal ของ${relativeThaiDate(date)}แล้ว`;
 
 /** บันทึกด่วน: รู้แค่ชื่อกับพลังงานก็บันทึกได้ สารอาหารอื่นเก็บเป็นไม่ทราบ */
 function QuickAdd({ mealType, mealDate }: { mealType: MealType; mealDate: string }) {
@@ -242,7 +242,7 @@ function Frequent({ mealType, mealDate, onAdjust }: { mealType: MealType; mealDa
             <div className="grow">
               <strong>{meal.name}</strong>
               <span className="muted">
-                {fmt(meal.totals.kcal)} kcal · {count ? `บันทึกแล้ว ${count} ครั้ง` : formatThaiDate(meal.date)}
+                {fmt(meal.totals.kcal)} kcal · {count ? `บันทึกแล้ว ${count} ครั้ง` : relativeThaiDate(meal.date)}
               </span>
             </div>
             <button className="link" onClick={() => onAdjust(meal)}>

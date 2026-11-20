@@ -8,14 +8,15 @@ import { Home } from "./pages/Home";
 import { Log } from "./pages/Log";
 import { Progress } from "./pages/Progress";
 import { Setup } from "./pages/Setup";
+import { ConfirmHost, Icon, type IconName } from "./ui";
 
-const PAGES = [
-  { id: "home", label: "หน้าแรก", icon: "◎" },
-  { id: "log", label: "บันทึก", icon: "＋" },
-  { id: "progress", label: "ความคืบหน้า", icon: "↗" },
-  { id: "account", label: "บัญชี", icon: "☺" },
+const PAGES: readonly { id: string; label: string; icon: IconName }[] = [
+  { id: "home", label: "หน้าแรก", icon: "home" },
+  { id: "log", label: "บันทึก", icon: "plus" },
+  { id: "progress", label: "ความคืบหน้า", icon: "chart" },
+  { id: "account", label: "บัญชี", icon: "user" },
 ] as const;
-export type PageId = (typeof PAGES)[number]["id"];
+export type PageId = "home" | "log" | "progress" | "account";
 
 interface AppState {
   me: Me;
@@ -82,11 +83,12 @@ export function App() {
       <nav className="tabs" aria-label="เมนูหลัก">
         {PAGES.map((p) => (
           <a key={p.id} href={`#/${p.id}`} aria-current={page === p.id ? "page" : undefined}>
-            <span aria-hidden>{p.icon}</span>
+            <Icon name={p.icon} />
             {p.label}
           </a>
         ))}
       </nav>
+      <ConfirmHost />
     </Ctx.Provider>
   );
 }
