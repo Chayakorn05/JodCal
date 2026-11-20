@@ -4,7 +4,7 @@ import { weightLogSchema, type Me, type WeeklyDay, type WeightLogDto } from "../
 import { api, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
 import { LineChart, WeekBars } from "../Charts";
-import { Field, Notice, Num, useAction } from "../ui";
+import { confirmAction, Field, Notice, Num, useAction } from "../ui";
 
 export function Progress() {
   const { me, setMe, date } = useApp();
@@ -24,9 +24,11 @@ export function Progress() {
     });
 
   const remove = async (log: WeightLogDto) => {
-    if (!window.confirm(`ลบน้ำหนักของวันที่ ${formatThaiDate(log.date)} ใช่ไหม`)) return;
-    setMe(await api<Me>("DELETE", `/weight-logs/${log.id}`));
-    notifyChanged();
+    if (!(await confirmAction(`ลบน้ำหนักของ${formatThaiDate(log.date)} ใช่ไหม`, { detail: "ลบแล้วกู้คืนไม่ได้" }))) return;
+    await run(async () => {
+      setMe(await api<Me>("DELETE", `/weight-logs/${log.id}`));
+      notifyChanged();
+    });
   };
 
   const list = logs.data?.logs ?? [];
@@ -66,7 +68,20 @@ export function Progress() {
 
       <section className="card">
         <h2>น้ำหนักย้อนหลัง 1 ปี</h2>
-        <LineChart title="น้ำหนัก (กก.)" unit="กก." data={list.map((l) => ({ date: l.date, value: l.weightKg }))} />
+        <LineChart
+          title="น้ำหนัก (กก.)"
+          unit="กก."
+          data={list.map((l) => ({ date: l.date, value: l.weightKg }))}
+          target={me.goal?.settings.targetWeightKg ?? null}
+        />
+        {me.goal?.settings.targetWeightKg != null && me.weightKg != null && (
+          <p className="hint">
+            เป้าหมาย {me.goal.settings.targetWeightKg} กก.
+            {me.weightKg === me.goal.settings.targetWeightKg
+              ? " — ถึงเป้าแล้ว"
+              : ` — อีก ${fmt(Math.abs(me.weightKg - me.goal.settings.targetWeightKg), 1)} กก.`}
+          </p>
+        )}
         {list.length > 0 && (
           <details>
             <summary>ดูเป็นตาราง ({list.length} รายการ)</summary>

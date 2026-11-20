@@ -21,6 +21,10 @@ export const registerSchema = z.object({
   name: nameSchema,
 });
 export const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) });
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8, "รหัสผ่านใหม่ต้องยาว 8–128 ตัว").max(128, "รหัสผ่านใหม่ต้องยาว 8–128 ตัว"),
+});
 
 export const profileSchema = z.object({
   name: nameSchema,

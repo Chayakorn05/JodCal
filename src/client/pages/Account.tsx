@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { GOAL_BLOCK_MESSAGES, suggestGoal, type Sex } from "../../shared/calc";
 import { ACTIVITY_LEVELS, GOAL_MODES, type ActivityLevel, type GoalMode } from "../../shared/constants";
-import { goalSchema, profileSchema, type Me } from "../../shared/schemas";
+import { changePasswordSchema, goalSchema, profileSchema, type Me } from "../../shared/schemas";
 import { api, fmt, notifyChanged } from "../api";
 import { useApp } from "../App";
 import { Field, Notice, Num, useAction } from "../ui";
@@ -12,6 +12,7 @@ export function Account() {
     <>
       <ProfileForm />
       <GoalForm />
+      <PasswordForm />
       <section className="card">
         <h2>บัญชี</h2>
         <p className="muted">{me.email}</p>
@@ -193,6 +194,68 @@ function GoalForm() {
       <button className="primary" disabled={busy || (source === "suggested" && !suggestion?.ok)} onClick={() => save()}>
         บันทึกเป้าหมาย
       </button>
+    </section>
+  );
+}
+
+function PasswordForm() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [saved, setSaved] = useState(false);
+  const { busy, error, run } = useAction();
+
+  const save = async () => {
+    setSaved(false);
+    const ok = await run(async () => {
+      const parsed = changePasswordSchema.safeParse({ currentPassword: current, newPassword: next });
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+      await api("POST", "/auth/password", parsed.data);
+    });
+    if (ok) {
+      setCurrent("");
+      setNext("");
+      setOpen(false);
+    }
+    setSaved(ok);
+  };
+
+  return (
+    <section className="card">
+      <div className="row-between">
+        <h2>รหัสผ่าน</h2>
+        {!open && (
+          <button className="button small" onClick={() => (setOpen(true), setSaved(false))}>
+            เปลี่ยนรหัสผ่าน
+          </button>
+        )}
+      </div>
+      {saved && <Notice kind="ok">เปลี่ยนรหัสผ่านแล้ว อุปกรณ์อื่นที่เคยเข้าสู่ระบบไว้จะต้องเข้าสู่ระบบใหม่</Notice>}
+      {open && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <Field label="รหัสผ่านปัจจุบัน">
+            <input type="password" value={current} maxLength={128} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
+          </Field>
+          <Field label="รหัสผ่านใหม่ (8 ตัวขึ้นไป)">
+            <input type="password" value={next} maxLength={128} autoComplete="new-password" onChange={(e) => setNext(e.target.value)} />
+          </Field>
+          <Notice>{error}</Notice>
+          <div className="actions">
+            <button type="button" className="button" onClick={() => setOpen(false)}>
+              ยกเลิก
+            </button>
+            <button className="primary" disabled={busy}>
+              บันทึกรหัสผ่านใหม่
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }

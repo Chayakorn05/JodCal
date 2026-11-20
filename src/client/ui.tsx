@@ -1,5 +1,5 @@
-import { useState, type InputHTMLAttributes, type ReactNode } from "react";
-import { addDays, formatThaiDate, localToday } from "../shared/dates";
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { addDays, relativeThaiDate, localToday } from "../shared/dates";
 import { errorText } from "./api";
 
 type NumProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & {
@@ -63,14 +63,14 @@ export function DateNav({ date, onChange }: { date: string; onChange: (d: string
   return (
     <div className="date-nav">
       <button type="button" className="icon" aria-label="วันก่อนหน้า" onClick={() => onChange(addDays(date, -1))}>
-        ‹
+        <Icon name="chevronLeft" />
       </button>
       <label>
-        <strong>{date === today ? "วันนี้" : formatThaiDate(date)}</strong>
+        <strong>{relativeThaiDate(date, today)}</strong>
         <input type="date" value={date} max={today} onChange={(e) => e.target.value && onChange(e.target.value)} />
       </label>
       <button type="button" className="icon" aria-label="วันถัดไป" disabled={date >= today} onClick={() => onChange(addDays(date, 1))}>
-        ›
+        <Icon name="chevronRight" />
       </button>
     </div>
   );
@@ -96,5 +96,85 @@ export function Meter({ label, value, goal, unit }: { label: string; value: numb
         </div>
       )}
     </div>
+  );
+}
+
+// ---------- ไอคอน (เส้น 2px ใช้สีตามข้อความ) ----------
+
+const ICONS = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  plus: "M12 5v14M5 12h14",
+  chart: "M4 19h16M6 15l4-4 3 3 5-6",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  chevronLeft: "M15 6l-6 6 6 6",
+  chevronRight: "M9 6l6 6-6 6",
+} as const;
+export type IconName = keyof typeof ICONS;
+
+export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
+  return (
+    <svg className="icon-svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path d={ICONS[name]} />
+    </svg>
+  );
+}
+
+// ---------- กล่องยืนยัน: ใช้แทน window.confirm ----------
+
+interface ConfirmRequest {
+  title: string;
+  detail?: string;
+  action: string;
+  resolve: (ok: boolean) => void;
+}
+
+let openConfirm: ((r: ConfirmRequest) => void) | null = null;
+
+/** ถามยืนยันก่อนทำสิ่งที่ย้อนกลับไม่ได้ เช่น ลบ คืนค่า true เมื่อกดยืนยัน */
+export function confirmAction(title: string, opts: { detail?: string; action?: string } = {}): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!openConfirm) return resolve(window.confirm(title));
+    openConfirm({ title, detail: opts.detail, action: opts.action ?? "ลบ", resolve });
+  });
+}
+
+/** วางไว้ครั้งเดียวที่ระดับบนสุดของแอป */
+export function ConfirmHost() {
+  const [req, setReq] = useState<ConfirmRequest | null>(null);
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    openConfirm = setReq;
+    return () => {
+      openConfirm = null;
+    };
+  }, []);
+  useEffect(() => {
+    if (req && !ref.current?.open) ref.current?.showModal();
+  }, [req]);
+
+  const close = (ok: boolean) => {
+    ref.current?.close();
+    req?.resolve(ok);
+    setReq(null);
+  };
+
+  return (
+    <dialog ref={ref} className="confirm" onCancel={(e) => (e.preventDefault(), close(false))} onClick={(e) => e.target === ref.current && close(false)}>
+      {req && (
+        <div className="confirm-body">
+          <h2>{req.title}</h2>
+          {req.detail && <p className="muted">{req.detail}</p>}
+          <div className="actions">
+            <button className="button" autoFocus onClick={() => close(false)}>
+              ยกเลิก
+            </button>
+            <button className="primary danger-fill" onClick={() => close(true)}>
+              {req.action}
+            </button>
+          </div>
+        </div>
+      )}
+    </dialog>
   );
 }
