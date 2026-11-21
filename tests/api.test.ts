@@ -100,6 +100,18 @@ describe("บัญชีและ session", () => {
     expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "new-password-1" })).status).toBe(200);
   });
 
+  it("หลัง proxy: จำกัดการล็อกอินตาม IP ผู้ใช้ ไม่ใช่ IP ของ proxy", async () => {
+    const { client } = setup({ trustProxy: true, loginLimit: { max: 2, windowMs: 60_000 } });
+    const call = client();
+    const attempt = (ip: string, n: number) =>
+      call("POST", "/auth/login", { email: `user${n}@example.com`, password: "nope-nope" }, { "X-Forwarded-For": `203.0.113.9, ${ip}` });
+    expect((await attempt("198.51.100.1", 1)).status).toBe(401);
+    expect((await attempt("198.51.100.1", 2)).status).toBe(401);
+    expect((await attempt("198.51.100.1", 3)).status).toBe(429);
+    // ผู้ใช้อีกคนหลัง proxy เดียวกันยังล็อกอินได้ และค่าซ้ายสุดที่ผู้ใช้ปลอมมาไม่มีผล
+    expect((await attempt("198.51.100.2", 4)).status).toBe(401);
+  });
+
   it("จำกัดจำนวนครั้งที่ล็อกอิน", async () => {
     const { client } = setup({ loginLimit: { max: 2, windowMs: 60_000 } });
     const call = client();

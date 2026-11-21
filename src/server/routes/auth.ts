@@ -1,4 +1,3 @@
-import { getConnInfo } from "@hono/node-server/conninfo";
 import { and, desc, eq, gt, lt, ne } from "drizzle-orm";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -8,7 +7,7 @@ import { bmi } from "../../shared/calc";
 import { changePasswordSchema, loginSchema, registerSchema, type Me } from "../../shared/schemas";
 import type { Db } from "../db/client";
 import { sessions, users, weightLogs, type UserRow } from "../db/schema";
-import { createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
+import { clientIp, createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const COOKIE = "sid";
@@ -88,13 +87,7 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
   };
 
   const throttle = (c: Context, email: string) => {
-    let ip = "unknown";
-    try {
-      ip = getConnInfo(c).remote.address ?? ip;
-    } catch {
-      // ไม่มีข้อมูลการเชื่อมต่อ (เช่น ตอนทดสอบ)
-    }
-    const okIp = allow(`ip:${ip}`);
+    const okIp = allow(`ip:${clientIp(c, config.trustProxy)}`);
     const okEmail = allow(`email:${email}`);
     if (!okIp || !okEmail)
       throw new HttpError(429, "too-many-attempts", "ลองหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่");

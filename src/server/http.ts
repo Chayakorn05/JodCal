@@ -1,3 +1,4 @@
+import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 import type { z } from "zod";
 import { addDays, isValidDate, latestDateOnEarth } from "../shared/dates";
@@ -71,4 +72,21 @@ export function createLimiter({ max, windowMs }: { max: number; windowMs: number
     if (hits.size > 10_000) for (const [k, v] of hits) if (now - v[v.length - 1] >= windowMs) hits.delete(k);
     return true;
   };
+}
+
+/**
+ * IP ของผู้ใช้ ใช้กับตัวจำกัดการล็อกอิน
+ * หลัง proxy ใช้ค่าขวาสุดของ X-Forwarded-For ซึ่ง proxy ของเราเป็นคนเติม ผู้ใช้ปลอมค่านี้ไม่ได้
+ * (ถือว่ามี proxy ชั้นเดียว)
+ */
+export function clientIp(c: Context, trustProxy: boolean): string {
+  if (trustProxy) {
+    const hops = (c.req.header("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (hops.length) return hops[hops.length - 1];
+  }
+  try {
+    return getConnInfo(c).remote.address ?? "unknown";
+  } catch {
+    return "unknown"; // ไม่มีข้อมูลการเชื่อมต่อ (เช่น ตอนทดสอบ)
+  }
 }

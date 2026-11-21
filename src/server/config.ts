@@ -10,7 +10,10 @@ export interface Config {
   dataDir: string;
   /** ถ้าตั้งไว้ คำขอที่แก้ข้อมูลต้องมี Origin ตรงค่านี้ ถ้าไม่ตั้งจะเทียบกับ Host */
   appOrigin: string | null;
+  production: boolean;
   secureCookies: boolean;
+  /** อยู่หลัง reverse proxy หนึ่งชั้น: อ่าน IP ผู้ใช้จาก X-Forwarded-For แทน IP ของ proxy */
+  trustProxy: boolean;
   timeZone: string;
   sessionTtlMs: number;
   loginLimit: { max: number; windowMs: number };
@@ -36,8 +39,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: Number(env.API_PORT) || 3001,
     dataDir: env.DATA_DIR || "./data",
-    appOrigin: env.APP_ORIGIN || null,
+    appOrigin: env.APP_ORIGIN ? env.APP_ORIGIN.replace(/\/+$/, "") : null,
+    production,
     secureCookies: production,
+    trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
     timeZone: env.APP_TIMEZONE || "Asia/Bangkok",
     sessionTtlMs: 30 * 60_000,
     loginLimit: { max: 20, windowMs: 15 * 60_000 },

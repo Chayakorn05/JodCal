@@ -1,0 +1,36 @@
+# สำหรับเครื่องเซิร์ฟเวอร์ (VPS) ที่ชี้โดเมนมาแล้ว: Caddy ทำ HTTPS ให้อัตโนมัติ
+# ใช้: ตั้ง DOMAIN และค่า AI ใน .env แล้วรัน  docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /data
+      API_PORT: "3000"
+      APP_ORIGIN: https://${DOMAIN:?ตั้ง DOMAIN ใน .env เช่น DOMAIN=jodcal.example.com}
+      TRUST_PROXY: "1"
+    volumes:
+      - jodcal-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?ตั้ง DOMAIN ใน .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  jodcal-data:
+  caddy-data:
+  caddy-config:
