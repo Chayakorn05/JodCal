@@ -59,7 +59,10 @@ const rice = (amount: number) => ({
 });
 const manual = { name: "แกงบ้าน", amount: 200, refAmount: 100, ref: { kcal: 80, carbG: 5, sugarG: 2, proteinG: 6, fatG: 4 }, source: "manual" };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("บัญชีและ session", () => {
   it("ต้องล็อกอิน, กัน CSRF, และออกจากระบบแล้ว session ใช้ไม่ได้", async () => {
@@ -278,6 +281,26 @@ describe("AI", () => {
   const reply = (content: unknown, status = 200) =>
     new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status });
 
+  it("คำตอบผิดรูปแบบ: ถามซ้ำหนึ่งครั้งโดยใช้โควตาครั้งเดียว", async () => {
+    const { signUp } = setup({ ai, aiDailyLimit: 5 });
+    const call = await signUp("a@example.com");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ok = { status: "ok", dishName: "ข้าว", ingredients: [{ name: "ข้าวสวย", amountG: 150, per100g: { kcal: 130, carbG: 28, sugarG: 0, proteinG: 3, fatG: 0 } }] };
+
+    fetchMock.mockResolvedValueOnce(reply({ broken: true })).mockResolvedValueOnce(reply(ok));
+    const res = (await call("POST", "/ai/analyze", { imageBase64: JPEG })).json;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(res.quotaRemaining).toBe(4);
+
+    // ผิดรูปแบบทั้งสองครั้ง: แจ้งผู้ใช้และคืนโควตา
+    fetchMock.mockResolvedValueOnce(reply({ broken: true })).mockResolvedValueOnce(reply({ broken: true }));
+    expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-bad-response");
+    fetchMock.mockResolvedValueOnce(reply(ok));
+    expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.quotaRemaining).toBe(3);
+  });
+
   it("ไม่ได้ตั้งค่า AI ก็ตอบชัดเจน ส่วนอื่นใช้ได้ปกติ", async () => {
     const { signUp } = setup();
     const call = await signUp("a@example.com");
@@ -302,7 +325,7 @@ describe("AI", () => {
     // ล้มเหลว 3 แบบ ต้องไม่กินโควตา
     fetchMock.mockResolvedValueOnce(new Response("down", { status: 500 }));
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-unavailable");
-    fetchMock.mockResolvedValueOnce(reply({ ...ok, extra: "ผิดรูปแบบ" }));
+    fetchMock.mockResolvedValueOnce(reply({ ...ok, extra: "ผิดรูปแบบ" })).mockResolvedValueOnce(reply({ ...ok, extra: "ผิดรูปแบบ" }));
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-bad-response");
     fetchMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-timeout");
