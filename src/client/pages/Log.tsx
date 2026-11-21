@@ -506,7 +506,7 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, onClose 
               </button>
             )}
           </div>
-          {analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลาประมาณ 10 วินาที</Notice>}
+          {analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลา 10–20 วินาที</Notice>}
           {photo && !analyzing && items.length > 0 && (
             <p className="hint">ถ้า AI เดาชื่อเมนูผิด แก้ชื่อด้านล่างแล้วกดวิเคราะห์อีกครั้งได้</p>
           )}
