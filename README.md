@@ -17,10 +17,15 @@ npm run dev
 | `npm test` | รันชุดทดสอบ |
 | `npm run typecheck` | ตรวจ type |
 | `npm run build` แล้ว `npm start` | build หน้าเว็บ แล้วให้ API เสิร์ฟจาก `dist/` |
+| `npm run backup` | สำรองฐานข้อมูลและรูปอาหาร (ดู [DEPLOY.md](DEPLOY.md)) |
 | `npm run db:generate` | สร้างไฟล์ migration หลังแก้ `src/server/db/schema.ts` |
 | `node scripts/make-icons.mjs` | สร้างไอคอน PNG ใน `public/` ใหม่ หลังแก้ `public/icon.svg` |
 
 ตั้งค่าเพิ่มเติมได้โดยคัดลอก `.env.example` เป็น `.env` ฟีเจอร์ AI วิเคราะห์รูปอาหารจะเปิดเมื่อตั้ง `AI_BASE_URL`, `AI_API_KEY` และ `AI_MODEL` (API แบบ OpenAI-compatible) ถ้าไม่ตั้ง ส่วนอื่นใช้ได้ตามปกติ
+
+## ใช้งานจริง
+
+วิธี deploy ด้วย Docker, การตั้ง HTTPS, การสำรองและกู้คืนข้อมูล อยู่ใน [DEPLOY.md](DEPLOY.md)
 
 ## ใช้บนมือถือ
 
