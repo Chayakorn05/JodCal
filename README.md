@@ -1,6 +1,29 @@
 # JodCal
 
+[![CI](https://github.com/Chayakorn05/JodCal/actions/workflows/ci.yml/badge.svg)](https://github.com/Chayakorn05/JodCal/actions/workflows/ci.yml)
+
 แอปติดตามอาหาร ออกกำลังกาย และน้ำหนัก มี 4 หน้า: หน้าแรก (สรุปรายวัน), บันทึก, ความคืบหน้า, บัญชี
+
+*A full-stack web app (PWA) for tracking meals, exercise and body weight, with AI food-photo scanning.*
+
+## ฟีเจอร์หลัก
+
+- **สแกนอาหารจากรูปด้วย AI** (API แบบ OpenAI-compatible) ผู้ใช้ตรวจแก้ได้ก่อนบันทึกทุกครั้ง และคืนโควตาเมื่อ AI ล้มเหลว
+- **เป้าหมายแคลอรี่** คำนวณจาก Mifflin-St Jeor และระดับกิจกรรม หรือกรอกเอง
+- บันทึกด่วนด้วยชื่อกับ kcal, กดซ้ำจากรายการกินบ่อย, ใส่ส่วนประกอบจากฐานข้อมูลอาหาร
+- บันทึกออกกำลังกาย (คิดพลังงานจาก MET) และน้ำหนัก พร้อมกราฟความคืบหน้า
+- ระบบบัญชี: session หมดอายุ 30 นาที, จำกัดการลองรหัส, กัน CSRF, ข้อมูลผูกกับผู้ใช้ (แก้ของคนอื่นได้ 404)
+- พร้อม deploy: Docker + Caddy (HTTPS) และสคริปต์สำรอง/กู้คืนข้อมูล
+
+## Tech stack
+
+| ส่วน | ที่ใช้ |
+|---|---|
+| Frontend | React, Vite, TypeScript (PWA manifest) |
+| Backend | Hono (Node.js), Zod (ตรวจข้อมูล ใช้ร่วมกับหน้าเว็บ) |
+| ฐานข้อมูล | SQLite (better-sqlite3) + Drizzle ORM และ migration |
+| Test / CI | Vitest, GitHub Actions (typecheck, test, build) |
+| Deploy | Docker, Docker Compose, Caddy |
 
 ## เริ่มใช้งาน
 
