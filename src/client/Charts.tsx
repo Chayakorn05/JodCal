@@ -52,6 +52,7 @@ export function LineChart({
   const ticks = [min + pad, (min + max) / 2, max - pad];
   const last = pts[pts.length - 1];
   const active = hover != null ? pts[hover] : null;
+  const withUnit = (v: number) => (unit ? `${n(v)} ${unit}` : n(v));
 
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const px = pointerX(e);
@@ -66,7 +67,7 @@ export function LineChart({
     <figure className="chart">
       <figcaption>{title}</figcaption>
       <div className="chart-box">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} ล่าสุด ${n(last.value)} ${unit}`} onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} ล่าสุด ${withUnit(last.value)}`} onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
           {ticks.map((t, i) => (
             <g key={i}>
               <line className="grid" x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} />
@@ -104,7 +105,7 @@ export function LineChart({
             </text>
           )}
         </svg>
-        {active && <Tooltip xPct={(active.x / W) * 100} title={formatThaiDate(active.date)} value={`${n(active.value)} ${unit}`} />}
+        {active && <Tooltip xPct={(active.x / W) * 100} title={formatThaiDate(active.date)} value={withUnit(active.value)} />}
       </div>
     </figure>
   );

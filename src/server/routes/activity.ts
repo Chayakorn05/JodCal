@@ -17,6 +17,7 @@ const exerciseDto = (r: typeof exercises.$inferSelect): ExerciseDto => ({
   minutes: r.minutes,
   weightKg: r.weightKg,
   kcal: r.kcal,
+  customKcal: r.customKcal,
   date: r.date,
 });
 
@@ -35,17 +36,28 @@ export function registerActivityRoutes(api: Hono<AppEnv>, { db }: Deps) {
     const input = await parseBody(c, exerciseSchema);
     assertLoggableDate(input.date);
     const userId = c.get("user").id;
-    const weightKg = latestWeight(db, userId)?.weightKg;
-    if (weightKg == null) throw new HttpError(400, "weight-required", "บันทึกน้ำหนักก่อน จึงจะคำนวณพลังงานที่เผาได้");
+    const latestKg = latestWeight(db, userId)?.weightKg ?? null;
+    let kcal: number;
+    let customKcal = false;
+    if (input.kcal != null) {
+      kcal = round(input.kcal);
+      customKcal = true;
+    } else {
+      if (latestKg == null) throw new HttpError(400, "weight-required", "บันทึกน้ำหนักก่อน จึงจะคำนวณพลังงานที่เผาได้");
+      kcal = exerciseKcal(EXERCISES[input.activity].met, latestKg, input.minutes);
+    }
     // เก็บน้ำหนักที่ใช้คำนวณไว้กับรายการ
     const row = db
       .insert(exercises)
       .values({
         id: randomUUID(),
         userId,
-        ...input,
-        weightKg,
-        kcal: exerciseKcal(EXERCISES[input.activity].met, weightKg, input.minutes),
+        activity: input.activity,
+        minutes: input.minutes,
+        date: input.date,
+        weightKg: latestKg,
+        kcal,
+        customKcal,
         createdAt: Date.now(),
       })
       .returning()
@@ -56,12 +68,24 @@ export function registerActivityRoutes(api: Hono<AppEnv>, { db }: Deps) {
   api.put("/exercises/:id", async (c) => {
     const input = await parseBody(c, exerciseSchema);
     assertLoggableDate(input.date);
-    const own = and(eq(exercises.id, c.req.param("id")), eq(exercises.userId, c.get("user").id));
+    const userId = c.get("user").id;
+    const own = and(eq(exercises.id, c.req.param("id")), eq(exercises.userId, userId));
     const old = db.select().from(exercises).where(own).get();
     if (!old) throw notFound();
+    let weightKg = old.weightKg;
+    let kcal: number;
+    let customKcal = false;
+    if (input.kcal != null) {
+      kcal = round(input.kcal);
+      customKcal = true;
+    } else {
+      weightKg = old.weightKg ?? latestWeight(db, userId)?.weightKg ?? null;
+      if (weightKg == null) throw new HttpError(400, "weight-required", "บันทึกน้ำหนักก่อน จึงจะคำนวณพลังงานที่เผาได้");
+      kcal = exerciseKcal(EXERCISES[input.activity].met, weightKg, input.minutes);
+    }
     const row = db
       .update(exercises)
-      .set({ ...input, kcal: exerciseKcal(EXERCISES[input.activity].met, old.weightKg, input.minutes) })
+      .set({ activity: input.activity, minutes: input.minutes, date: input.date, weightKg, kcal, customKcal })
       .where(own)
       .returning()
       .get();

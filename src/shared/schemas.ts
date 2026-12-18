@@ -85,6 +85,20 @@ export const exerciseSchema = z.object({
   activity: z.enum(keys(EXERCISES)),
   minutes: z.number().int().min(1).max(1440),
   date: dateSchema,
+  kcal: num(1, 20000).nullable().optional(),
+});
+
+export const userFoodSchema = z.object({
+  name: nameSchema,
+  unit: z.enum(UNITS).default("serving"),
+  refAmount: num(0.1, 5000),
+  ref: nutrientsSchema.refine((n) => n.kcal > 0, "พลังงานต้องมากกว่า 0"),
+});
+
+export const copyMealsSchema = z.object({
+  fromDate: dateSchema,
+  toDate: dateSchema,
+  mealType: mealTypeSchema.optional(),
 });
 
 // base64 ของ JPEG ที่ย่อแล้ว (ไม่มี prefix data:)
@@ -106,6 +120,8 @@ export type GoalInput = z.infer<typeof goalSchema>;
 export type IngredientInput = z.input<typeof ingredientSchema>;
 export type MealInput = z.input<typeof mealSchema>;
 export type ExerciseInput = z.infer<typeof exerciseSchema>;
+export type UserFoodInput = z.input<typeof userFoodSchema>;
+export type CopyMealsInput = z.infer<typeof copyMealsSchema>;
 
 // ---------- รูปแบบข้อมูลที่ API ส่งกลับ ----------
 
@@ -132,6 +148,12 @@ export interface Me {
   aiEnabled: boolean;
 }
 
+/** หน่วยบริโภคตามธรรมชาติ เช่น 1 ฟอง ประมาณ 50 กรัม (ค่าโดยประมาณ) */
+export interface ServingInfo {
+  label: string;
+  grams: number;
+}
+
 export interface IngredientDto {
   name: string;
   amount: number;
@@ -141,6 +163,7 @@ export interface IngredientDto {
   nutrients: Nutrients;
   source: IngredientSource;
   foodId: string | null;
+  serving: ServingInfo | null;
 }
 
 export interface MealDto {
@@ -163,9 +186,23 @@ export interface ExerciseDto {
   id: string;
   activity: ExerciseKind;
   minutes: number;
-  weightKg: number;
+  weightKg: number | null;
   kcal: number;
+  customKcal: boolean;
   date: string;
+}
+
+export interface UserFoodDto {
+  id: string;
+  name: string;
+  unit: Unit;
+  refAmount: number;
+  ref: Nutrients;
+}
+
+export interface CopyMealsResult {
+  copied: number;
+  meals: MealDto[];
 }
 
 export interface WeightLogDto {
@@ -182,7 +219,7 @@ export interface FoodDto {
   aliases: string[];
   per100g: Nutrients;
   /** หน่วยบริโภคตามธรรมชาติ เช่น 1 ฟอง ประมาณ 50 กรัม (ค่าโดยประมาณ) */
-  serving: { label: string; grams: number } | null;
+  serving: ServingInfo | null;
   sourceNote: string;
 }
 
@@ -195,12 +232,24 @@ export interface DraftIngredient {
   ref: DraftNutrients;
   source: IngredientSource;
   foodId: string | null;
+  serving: ServingInfo | null;
 }
 
 export interface AnalyzeResult {
   dishName: string;
   ingredients: DraftIngredient[];
   quotaRemaining: number;
+}
+
+export interface AiQuotaDto {
+  used: number;
+  limit: number;
+  remaining: number;
+}
+
+export interface EstimateResult {
+  ingredient: DraftIngredient;
+  quotaRemaining?: number;
 }
 
 export interface DailySummary {

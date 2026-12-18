@@ -15,6 +15,13 @@
       "when": 1794660341375,
       "tag": "0001_servings_optional_nutrients",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797615791608,
+      "tag": "0002_custom_foods_and_exercise_kcal",
+      "breakpoints": true
     }
   ]
 }

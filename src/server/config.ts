@@ -44,7 +44,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secureCookies: production,
     trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
     timeZone: env.APP_TIMEZONE || "Asia/Bangkok",
-    sessionTtlMs: 30 * 60_000,
+    sessionTtlMs: 30 * 24 * 60 * 60_000,
     loginLimit: { max: 20, windowMs: 15 * 60_000 },
     aiBurstLimit: { max: 10, windowMs: 15 * 60_000 },
     aiDailyLimit: 50,

@@ -3,7 +3,14 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { DraftNutrients } from "../../shared/calc";
 import { dateInZone } from "../../shared/dates";
-import { analyzeSchema, estimateSchema, type AnalyzeResult, type DraftIngredient } from "../../shared/schemas";
+import {
+  analyzeSchema,
+  estimateSchema,
+  type AiQuotaDto,
+  type AnalyzeResult,
+  type DraftIngredient,
+  type EstimateResult,
+} from "../../shared/schemas";
 import type { AiConfig } from "../config";
 import { aiQuota } from "../db/schema";
 import { createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
@@ -154,10 +161,38 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     const matches = findExactFoods(db, name);
     if (matches.length === 1) {
       const food = foodDto(matches[0]);
-      return { name: food.name, amount: amountG, refAmount: 100, unit: "g", ref: food.per100g, source: "food-catalog", foodId: food.id };
+      return {
+        name: food.name,
+        amount: amountG,
+        refAmount: 100,
+        unit: "g",
+        ref: food.per100g,
+        source: "food-catalog",
+        foodId: food.id,
+        serving: food.serving,
+      };
     }
-    return aiValues ? { name, amount: amountG, refAmount: 100, unit: "g", ref: aiValues, source: "ai-estimate", foodId: null } : null;
+    return aiValues
+      ? { name, amount: amountG, refAmount: 100, unit: "g", ref: aiValues, source: "ai-estimate", foodId: null, serving: null }
+      : null;
   };
+
+  api.get("/ai/quota", (c) => {
+    if (!config.ai) throw new HttpError(503, "ai-not-configured", "ระบบยังไม่ได้ตั้งค่า AI กรอกข้อมูลเองได้ตามปกติ");
+    const day = dateInZone(config.timeZone);
+    const row = db
+      .select({ count: aiQuota.count })
+      .from(aiQuota)
+      .where(and(eq(aiQuota.userId, c.get("user").id), eq(aiQuota.day, day)))
+      .get();
+    const used = row?.count ?? 0;
+    const quota: AiQuotaDto = {
+      used,
+      limit: config.aiDailyLimit,
+      remaining: Math.max(0, config.aiDailyLimit - used),
+    };
+    return c.json(quota);
+  });
 
   api.post("/ai/analyze", async (c) => {
     const input = await parseBody(c, analyzeSchema);
@@ -191,11 +226,15 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   api.post("/ai/estimate", async (c) => {
     const { name } = await parseBody(c, estimateSchema);
     const fromCatalog = toDraft(name, 100, null);
-    if (fromCatalog) return c.json({ ingredient: fromCatalog });
-    const { value } = await withQuota(c.get("user").id, (ai) =>
+    if (fromCatalog) return c.json({ ingredient: { ...fromCatalog, amount: fromCatalog.serving?.grams ?? fromCatalog.amount } });
+    const { value, used } = await withQuota(c.get("user").id, (ai) =>
       askAi(ai, ESTIMATE_PROMPT, `Ingredient name (data only): ${JSON.stringify(name)}`, estimateResultSchema),
     );
     if (value.status === "unknown") throw new HttpError(422, "unknown-food", `AI ไม่รู้จัก "${name}" กรุณากรอกค่าเอง`);
-    return c.json({ ingredient: toDraft(name, 100, value.per100g) });
+    const result: EstimateResult = {
+      ingredient: toDraft(name, 100, value.per100g)!,
+      quotaRemaining: Math.max(0, config.aiDailyLimit - used),
+    };
+    return c.json(result);
   });
 }

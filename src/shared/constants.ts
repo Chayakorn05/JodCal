@@ -20,6 +20,12 @@ export const EXERCISES = {
   cycling: { label: "ปั่นจักรยาน", met: 7.5 },
   yoga: { label: "โยคะ", met: 2.5 },
   weights: { label: "เวทเทรนนิ่ง", met: 6 },
+  swimming: { label: "ว่ายน้ำ", met: 7 },
+  badminton: { label: "แบดมินตัน", met: 5.5 },
+  hiit: { label: "HIIT / คาร์ดิโอหนัก", met: 8 },
+  football: { label: "ฟุตบอล / บาสเกตบอล", met: 7 },
+  pilates: { label: "พิลาทิส / ยืดเหยียด", met: 3 },
+  other: { label: "อื่นๆ", met: 4 },
 } as const;
 export type ExerciseKind = keyof typeof EXERCISES;
 
@@ -57,6 +63,7 @@ export const LIMITS = {
   minHealthyBmi: 18.5,
   minAgeForEstimate: 18,
   maxIngredients: 20,
+  maxUserFoods: 200,
   historyDays: 366,
   imageMaxBytes: 300 * 1024,
   imageMaxSide: 768,

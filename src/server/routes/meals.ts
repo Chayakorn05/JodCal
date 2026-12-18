@@ -1,25 +1,40 @@
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { scaleNutrients, sumNutrients, type Nutrients } from "../../shared/calc";
 import { LIMITS } from "../../shared/constants";
 import {
+  copyMealsSchema,
   imageIdSchema,
   imageUploadSchema,
   mealSchema,
+  userFoodSchema,
+  type CopyMealsResult,
   type FoodDto,
   type FrequentMeal,
   type IngredientDto,
   type MealDto,
+  type ServingInfo,
+  type UserFoodDto,
 } from "../../shared/schemas";
 import type { z } from "zod";
 import type { Db } from "../db/client";
-import { foods, mealIngredients, meals, type FoodRow, type IngredientRow, type MealRow } from "../db/schema";
+import { foods, mealIngredients, meals, userFoods, type FoodRow, type IngredientRow, type MealRow, type UserFoodRow } from "../db/schema";
 import { assertLoggableDate, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
 
 type MealData = z.output<typeof mealSchema>;
+
+const escapeLike = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+
+const userFoodDto = (r: UserFoodRow): UserFoodDto => ({
+  id: r.id,
+  name: r.name,
+  unit: r.unit,
+  refAmount: r.refAmount,
+  ref: { kcal: r.kcal, carbG: r.carbG, sugarG: r.sugarG, proteinG: r.proteinG, fatG: r.fatG },
+});
 
 const per100g = (f: FoodRow): Nutrients => ({
   kcal: f.kcal,
@@ -29,17 +44,25 @@ const per100g = (f: FoodRow): Nutrients => ({
   fatG: f.fatG,
 });
 
+const servingOf = (servingLabel: string | null, servingG: number | null): ServingInfo | null =>
+  servingLabel && servingG ? { label: servingLabel, grams: servingG } : null;
+
 export const foodDto = (f: FoodRow): FoodDto => ({
   id: f.id,
   name: f.name,
   aliases: f.aliases,
   per100g: per100g(f),
-  serving: f.servingLabel && f.servingG ? { label: f.servingLabel, grams: f.servingG } : null,
+  serving: servingOf(f.servingLabel, f.servingG),
   sourceNote: f.sourceNote,
 });
 
-const aliasMatches = (q: string) =>
+const ORPHAN_IMAGE_MAX_AGE_MS = 24 * 60 * 60_000;
+
+const aliasExact = (q: string) =>
   sql`EXISTS (SELECT 1 FROM json_each(${foods.aliases}) WHERE lower(value) = ${q.toLowerCase()})`;
+
+const aliasContains = (like: string) =>
+  sql`EXISTS (SELECT 1 FROM json_each(${foods.aliases}) WHERE lower(value) LIKE ${like.toLowerCase()} ESCAPE '\\')`;
 
 /** จับคู่แบบตรงตัวกับชื่อหรือ alias */
 export function findExactFoods(db: Db, name: string): FoodRow[] {
@@ -47,11 +70,11 @@ export function findExactFoods(db: Db, name: string): FoodRow[] {
   return db
     .select()
     .from(foods)
-    .where(or(sql`lower(${foods.name}) = ${q.toLowerCase()}`, aliasMatches(q)))
+    .where(or(sql`lower(${foods.name}) = ${q.toLowerCase()}`, aliasExact(q)))
     .all();
 }
 
-const ingredientDto = (r: IngredientRow): IngredientDto => ({
+const ingredientDto = (r: IngredientRow, serving: ServingInfo | null): IngredientDto => ({
   name: r.name,
   amount: r.amount,
   refAmount: r.refAmount,
@@ -60,18 +83,26 @@ const ingredientDto = (r: IngredientRow): IngredientDto => ({
   nutrients: { kcal: r.kcal, carbG: r.carbG, sugarG: r.sugarG, proteinG: r.proteinG, fatG: r.fatG },
   source: r.source,
   foodId: r.foodId,
+  serving,
 });
 
 export function loadMeals(db: Db, rows: MealRow[]): MealDto[] {
   if (rows.length === 0) return [];
   const parts = db
-    .select()
+    .select({
+      ingredient: mealIngredients,
+      servingLabel: foods.servingLabel,
+      servingG: foods.servingG,
+    })
     .from(mealIngredients)
+    .leftJoin(foods, eq(foods.id, mealIngredients.foodId))
     .where(inArray(mealIngredients.mealId, rows.map((m) => m.id)))
     .orderBy(asc(mealIngredients.position))
     .all();
   return rows.map((m) => {
-    const ingredients = parts.filter((p) => p.mealId === m.id).map(ingredientDto);
+    const ingredients = parts
+      .filter((p) => p.ingredient.mealId === m.id)
+      .map((p) => ingredientDto(p.ingredient, servingOf(p.servingLabel, p.servingG)));
     return {
       id: m.id,
       name: m.name,
@@ -125,10 +156,43 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     return { rows, kcal };
   };
 
-  const checkMeal = (userId: string, input: MealData) => {
+  const pruneOrphanImages = (userId: string) => {
+    try {
+      const dir = path.join(config.dataDir, "uploads", userId);
+      const files = readdirSync(dir);
+      const cutoff = Date.now() - ORPHAN_IMAGE_MAX_AGE_MS;
+      const used = new Set(
+        db
+          .select({ imageId: meals.imageId })
+          .from(meals)
+          .where(and(eq(meals.userId, userId), isNotNull(meals.imageId)))
+          .all()
+          .map((r) => r.imageId!),
+      );
+      for (const file of files) {
+        if (!/^[a-f0-9]{32}\.jpg$/.test(file)) continue;
+        const id = file.slice(0, 32);
+        if (used.has(id)) continue;
+        const full = path.join(dir, file);
+        if (statSync(full).mtimeMs < cutoff) rmSync(full, { force: true });
+      }
+    } catch {
+      // ไม่ให้การเก็บกวาดไฟล์ค้างขัดขวางการอัปโหลดรูปใหม่
+    }
+  };
+
+  const checkMeal = (userId: string, input: MealData, currentMealId?: string) => {
     assertLoggableDate(input.date);
-    if (input.imageId && !existsSync(imagePath(userId, input.imageId)))
-      throw new HttpError(400, "image-not-found", "ไม่พบรูปที่แนบ กรุณาแนบใหม่");
+    if (input.imageId) {
+      if (!existsSync(imagePath(userId, input.imageId)))
+        throw new HttpError(400, "image-not-found", "ไม่พบรูปที่แนบ กรุณาแนบใหม่");
+      const usedBy = db
+        .select({ id: meals.id })
+        .from(meals)
+        .where(and(eq(meals.userId, userId), eq(meals.imageId, input.imageId), currentMealId ? ne(meals.id, currentMealId) : undefined))
+        .get();
+      if (usedBy) throw new HttpError(409, "image-in-use", "รูปนี้ถูกใช้กับมื้ออื่นแล้ว กรุณาแนบใหม่");
+    }
   };
 
   const ownMeal = (userId: string, id: string) =>
@@ -148,11 +212,10 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
     const page = Math.max(1, Math.floor(Number(c.req.query("page")) || 1));
     const size = Math.min(50, Math.max(1, Math.floor(Number(c.req.query("size")) || 20)));
-    const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
     const rows = db
       .select()
       .from(meals)
-      .where(and(eq(meals.userId, c.get("user").id), q ? sql`${meals.name} LIKE ${like} ESCAPE '\\'` : undefined))
+      .where(and(eq(meals.userId, c.get("user").id), q ? sql`${meals.name} LIKE ${escapeLike(q)} ESCAPE '\\'` : undefined))
       .orderBy(desc(meals.date), desc(meals.createdAt))
       .limit(size + 1)
       .offset((page - 1) * size)
@@ -200,12 +263,64 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     return c.json(loadMeals(db, [meal])[0], 201);
   });
 
+  api.post("/meals/copy", async (c) => {
+    const input = await parseBody(c, copyMealsSchema);
+    assertLoggableDate(input.toDate);
+    if (input.fromDate === input.toDate)
+      throw new HttpError(400, "same-date", "เลือกวันที่ปลายทางต่างจากวันที่ต้นทาง");
+    const userId = c.get("user").id;
+    const srcRows = db
+      .select()
+      .from(meals)
+      .where(
+        and(
+          eq(meals.userId, userId),
+          eq(meals.date, input.fromDate),
+          input.mealType ? eq(meals.mealType, input.mealType) : undefined,
+        ),
+      )
+      .orderBy(asc(meals.createdAt))
+      .all();
+    if (srcRows.length === 0) throw new HttpError(404, "no-meals", "ไม่มีบันทึกอาหารในวันที่เลือก");
+    const srcMeals = loadMeals(db, srcRows);
+    const now = Date.now();
+    const built = srcMeals.map((m, idx) => {
+      const id = randomUUID();
+      const { rows, kcal } = buildIngredients(
+        id,
+        m.ingredients.map(({ nutrients: _n, serving: _s, ...rest }) => rest),
+      );
+      return {
+        meal: {
+          id,
+          userId,
+          name: m.name,
+          mealType: m.mealType,
+          date: input.toDate,
+          imageId: null,
+          kcal,
+          createdAt: now + idx,
+        },
+        rows,
+      };
+    });
+    const created = db.transaction((tx) =>
+      built.map(({ meal, rows }) => {
+        const m = tx.insert(meals).values(meal).returning().get();
+        tx.insert(mealIngredients).values(rows).run();
+        return m;
+      }),
+    );
+    const result: CopyMealsResult = { copied: created.length, meals: loadMeals(db, created) };
+    return c.json(result, 201);
+  });
+
   api.put("/meals/:id", async (c) => {
     const input = await parseBody(c, mealSchema);
     const userId = c.get("user").id;
     const old = ownMeal(userId, c.req.param("id"));
     if (!old) throw notFound();
-    checkMeal(userId, input);
+    checkMeal(userId, input, old.id);
     const { rows, kcal } = buildIngredients(old.id, input.ingredients);
     // ลบส่วนประกอบเก่าและสร้างใหม่ใน transaction เดียว ล้มกลางทางก็ไม่เหลือมื้อที่ไม่มีส่วนประกอบ
     const meal = db.transaction((tx) => {
@@ -243,6 +358,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     const id = randomBytes(16).toString("hex");
     mkdirSync(path.dirname(imagePath(userId, id)), { recursive: true });
     writeFileSync(imagePath(userId, id), bytes);
+    pruneOrphanImages(userId);
     return c.json({ imageId: id }, 201);
   });
 
@@ -256,15 +372,76 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     });
   });
 
+  // ---------- อาหารของฉัน (Custom Foods) ----------
+
+  api.get("/my-foods", (c) => {
+    const q = (c.req.query("q") ?? "").trim().slice(0, 80);
+    const rows = db
+      .select()
+      .from(userFoods)
+      .where(and(eq(userFoods.userId, c.get("user").id), q ? sql`${userFoods.name} LIKE ${escapeLike(q)} ESCAPE '\\'` : undefined))
+      .orderBy(desc(userFoods.createdAt))
+      .limit(LIMITS.maxUserFoods)
+      .all();
+    return c.json({ foods: rows.map(userFoodDto) });
+  });
+
+  api.post("/my-foods", async (c) => {
+    const input = await parseBody(c, userFoodSchema);
+    const userId = c.get("user").id;
+    const count = db
+      .select({ n: sql<number>`count(*)` })
+      .from(userFoods)
+      .where(eq(userFoods.userId, userId))
+      .get()!.n;
+    if (count >= LIMITS.maxUserFoods)
+      throw new HttpError(400, "too-many-foods", `บันทึกอาหารของฉันได้สูงสุด ${LIMITS.maxUserFoods} รายการ`);
+    const row = db
+      .insert(userFoods)
+      .values({
+        id: randomUUID(),
+        userId,
+        name: input.name,
+        unit: input.unit,
+        refAmount: input.refAmount,
+        ...input.ref,
+        createdAt: Date.now(),
+      })
+      .returning()
+      .get();
+    return c.json(userFoodDto(row), 201);
+  });
+
+  api.put("/my-foods/:id", async (c) => {
+    const input = await parseBody(c, userFoodSchema);
+    const row = db
+      .update(userFoods)
+      .set({ name: input.name, unit: input.unit, refAmount: input.refAmount, ...input.ref })
+      .where(and(eq(userFoods.id, c.req.param("id")), eq(userFoods.userId, c.get("user").id)))
+      .returning()
+      .get();
+    if (!row) throw notFound();
+    return c.json(userFoodDto(row));
+  });
+
+  api.delete("/my-foods/:id", (c) => {
+    const res = db
+      .delete(userFoods)
+      .where(and(eq(userFoods.id, c.req.param("id")), eq(userFoods.userId, c.get("user").id)))
+      .run();
+    if (res.changes === 0) throw notFound();
+    return c.json({ ok: true });
+  });
+
   // ---------- ฐานข้อมูลอาหาร ----------
 
   api.get("/foods/search", (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
-    const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+    const like = escapeLike(q);
     const rows = db
       .select()
       .from(foods)
-      .where(q ? or(sql`${foods.name} LIKE ${like} ESCAPE '\\'`, aliasMatches(q)) : undefined)
+      .where(q ? or(sql`${foods.name} LIKE ${like} ESCAPE '\\'`, aliasContains(like)) : undefined)
       .orderBy(asc(foods.name))
       .limit(30)
       .all();

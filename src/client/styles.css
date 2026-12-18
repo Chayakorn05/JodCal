@@ -697,7 +697,8 @@ th {
   .quick button {
     flex: 1;
   }
-  .ing .nutrient-grid {
+  .ing .nutrient-grid,
+  .my-food-form .nutrient-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 }
@@ -785,4 +786,98 @@ dialog.confirm::backdrop {
   white-space: nowrap;
   padding-left: 4px;
   padding-right: 4px;
+}
+
+/* รูปอาหารขนาดย่อและกล่องดูรูปเต็ม */
+.thumb {
+  width: 48px;
+  height: 48px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  overflow: hidden;
+  flex: none;
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+dialog.lightbox {
+  width: min(520px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+dialog.lightbox::backdrop {
+  background: rgb(0 0 0 / 0.65);
+}
+.lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.lightbox-head strong {
+  overflow-wrap: anywhere;
+}
+.lightbox img {
+  width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  display: block;
+  background: var(--bg);
+}
+
+/* สรุป 7 วัน */
+.summary-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.summary-stat {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* คัดลอกมื้อและอาหารของฉัน */
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.copy-panel,
+.my-food-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.my-food-form .nutrient-grid {
+  grid-template-columns: repeat(4, 1fr);
+}
+.ing-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.ing-foot .link {
+  padding: 0;
+  min-height: 32px;
+  font-size: 0.85rem;
 }

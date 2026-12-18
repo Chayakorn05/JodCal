@@ -95,8 +95,9 @@ export const exercises = sqliteTable(
     userId: userRef(),
     activity: text("activity").$type<ExerciseKind>().notNull(),
     minutes: integer("minutes").notNull(),
-    weightKg: real("weight_kg").notNull(),
+    weightKg: real("weight_kg"),
     kcal: real("kcal").notNull(),
+    customKcal: integer("custom_kcal", { mode: "boolean" }).notNull().default(false),
     date: text("date").notNull(),
     createdAt: integer("created_at").notNull(),
   },
@@ -128,7 +129,26 @@ export const aiQuota = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.day] })],
 );
 
+export const userFoods = sqliteTable(
+  "user_foods",
+  {
+    id: text("id").primaryKey(),
+    userId: userRef(),
+    name: text("name").notNull(),
+    unit: text("unit").$type<Unit>().notNull().default("serving"),
+    refAmount: real("ref_amount").notNull(),
+    kcal: real("kcal").notNull(),
+    carbG: real("carb_g"),
+    sugarG: real("sugar_g"),
+    proteinG: real("protein_g"),
+    fatG: real("fat_g"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [index("user_foods_user").on(t.userId)],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type MealRow = typeof meals.$inferSelect;
 export type IngredientRow = typeof mealIngredients.$inferSelect;
 export type FoodRow = typeof foods.$inferSelect;
+export type UserFoodRow = typeof userFoods.$inferSelect;

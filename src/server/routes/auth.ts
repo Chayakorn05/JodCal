@@ -74,7 +74,7 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
       sameSite: "Lax",
       path: "/api",
       secure: config.secureCookies,
-      maxAge: config.sessionTtlMs / 1000,
+      maxAge: Math.floor(config.sessionTtlMs / 1000),
     });
 
   const startSession = (c: Context, userId: string) => {
@@ -138,8 +138,9 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
           .get()
       : undefined;
     if (!row || !id || !token) throw new HttpError(401, "unauthenticated", "กรุณาเข้าสู่ระบบ");
-    // อายุ session แบบเลื่อน: ต่ออายุเมื่อผ่านไปเกิน 1 นาที เพื่อไม่ต้องเขียนฐานข้อมูลทุกคำขอ
-    if (row.expiresAt - now < config.sessionTtlMs - 60_000) {
+    // อายุ session แบบเลื่อน: ต่ออายุอย่างมากชั่วโมงละครั้ง เพื่อไม่ต้องเขียนฐานข้อมูลทุกคำขอ
+    const refreshAfterMs = Math.min(60 * 60_000, Math.floor(config.sessionTtlMs / 2));
+    if (row.expiresAt - now < config.sessionTtlMs - refreshAfterMs) {
       db.update(sessions).set({ expiresAt: now + config.sessionTtlMs }).where(eq(sessions.id, id)).run();
       setSessionCookie(c, token);
     }

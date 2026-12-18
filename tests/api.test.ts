@@ -1,11 +1,12 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { localToday } from "../src/shared/dates";
+import { addDays, localToday } from "../src/shared/dates";
 import { createApi } from "../src/server/app";
 import { loadConfig, type Config } from "../src/server/config";
 import { openDb } from "../src/server/db/client";
+import { FOOD_SEED } from "../src/server/db/foods-seed";
 
 const ORIGIN = "http://localhost";
 const today = localToday();
@@ -13,7 +14,8 @@ const today = localToday();
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]).toString("base64");
 
 function setup(overrides: Partial<Config> = {}) {
-  const config = { ...loadConfig({}), dataDir: mkdtempSync(path.join(tmpdir(), "jodcal-")), ...overrides };
+  const dataDir = mkdtempSync(path.join(tmpdir(), "jodcal-"));
+  const config = { ...loadConfig({}), dataDir, ...overrides };
   const api = createApi({ db: openDb(":memory:"), config });
 
   const client = () => {
@@ -27,7 +29,7 @@ function setup(overrides: Partial<Config> = {}) {
       const set = res.headers.get("set-cookie");
       if (set) cookie = set.split(";")[0];
       const json: any = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
-      return { status: res.status, json };
+      return { status: res.status, json, setCookie: set };
     };
   };
 
@@ -38,7 +40,7 @@ function setup(overrides: Partial<Config> = {}) {
     return call;
   };
 
-  return { client, signUp };
+  return { client, signUp, dataDir };
 }
 
 const readyUser = async (signUp: ReturnType<typeof setup>["signUp"], email = "a@example.com") => {
@@ -119,6 +121,42 @@ describe("บัญชีและ session", () => {
     expect((await attempt()).status).toBe(401);
     expect((await attempt()).status).toBe(401);
     expect((await attempt()).status).toBe(429);
+  });
+
+  it("session มีอายุ 30 วัน และต่ออายุแบบ sliding เมื่อผ่านเกณฑ์", async () => {
+    const defaultSetup = setup();
+    const c1 = defaultSetup.client();
+    const reg = await c1("POST", "/auth/register", { email: "ttl@example.com", password: "password123", name: "ที" });
+    expect(reg.status).toBe(201);
+    expect(reg.setCookie).toContain("Max-Age=2592000");
+
+    const nowSpy = vi.spyOn(Date, "now");
+    const shortSetup = setup({ sessionTtlMs: 1_000 });
+    const c2 = shortSetup.client();
+    nowSpy.mockReturnValue(1_000_000);
+    await c2("POST", "/auth/register", { email: "slide@example.com", password: "password123", name: "ส" });
+
+    // ผ่านไป 200ms (ยังไม่ถึงครึ่งของ 1,000ms): ยังไม่ต่ออายุ
+    nowSpy.mockReturnValue(1_000_200);
+    const early = await c2("GET", "/auth/me");
+    expect(early.status).toBe(200);
+    expect(early.setCookie).toBeNull();
+
+    // ผ่านไป 700ms (เกิน 500ms): ต่ออายุ session และส่ง cookie ใหม่
+    nowSpy.mockReturnValue(1_000_700);
+    const refreshed = await c2("GET", "/auth/me");
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.setCookie).toContain("Max-Age=1");
+
+    // หลังอายุเดิม (1,001,000) แต่ยังไม่ถึงครึ่งอายุใหม่ (1,001,200): ยังใช้ต่อได้และยังไม่ต่ออายุซ้ำ
+    nowSpy.mockReturnValue(1_001_100);
+    const mid = await c2("GET", "/auth/me");
+    expect(mid.status).toBe(200);
+    expect(mid.setCookie).toBeNull();
+
+    // เลยอายุที่ต่อแล้ว (1,001,700) ต้องหมดสิทธิ์
+    nowSpy.mockReturnValue(1_001_800);
+    expect((await c2("GET", "/auth/me")).status).toBe(401);
   });
 });
 
@@ -279,12 +317,190 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect(chicken[0].serving).toBeNull();
   });
 
-  it("ค้นฐานข้อมูลอาหารด้วยชื่อหรือ alias", async () => {
+  it("ค้นฐานข้อมูลอาหารด้วยชื่อหรือ alias แบบบางส่วนได้", async () => {
     const { signUp } = setup();
     const call = await signUp("a@example.com");
     const find = async (q: string) => (await call("GET", "/foods/search?q=" + encodeURIComponent(q))).json.foods.map((f: any) => f.name);
     expect(await find("ข้าว")).toContain("ข้าวสวย");
     expect(await find("Banana")).toEqual(["กล้วยหอม"]);
+    expect(await find("ไข่ไก่")).toEqual(["ไข่ต้ม"]);
+    expect(await find("ban")).toEqual(["กล้วยหอม"]);
+    expect(await find("white")).toEqual(["ขนมปังขาว", "ข้าวสวย"]);
+    expect(await find("%")).toEqual([]);
+  });
+
+  it("คงข้อมูลหน่วยบริโภคในมื้ออาหารและรายการกินบ่อย", async () => {
+    const { signUp } = setup();
+    const call = await readyUser(signUp);
+    const created = (await call("POST", "/meals", { name: "ข้าวแกง", mealType: "lunch", date: today, imageId: null, ingredients: [rice(120), manual] })).json;
+    expect(created.ingredients[0].serving).toEqual({ label: "ทัพพี", grams: 60 });
+    expect(created.ingredients[1].serving).toBeNull();
+
+    const fetched = (await call("GET", `/meals?date=${today}`)).json.meals;
+    expect(fetched[0].ingredients[0].serving).toEqual({ label: "ทัพพี", grams: 60 });
+    expect(fetched[0].ingredients[1].serving).toBeNull();
+
+    const { frequent } = (await call("GET", "/meals/frequent")).json;
+    expect(frequent[0].meal.ingredients[0].serving).toEqual({ label: "ทัพพี", grams: 60 });
+  });
+
+  it("กันรูปผูกซ้ำข้ามมื้อ และลบรูปกำพร้าที่เก่าเกิน 24 ชั่วโมงเมื่ออัปโหลดรูปใหม่", async () => {
+    const { signUp, dataDir } = setup();
+    const call = await readyUser(signUp);
+    const userId = (await call("GET", "/auth/me")).json.id;
+
+    const img1 = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
+    const meal1 = (await call("POST", "/meals", { name: "มื้อ 1", mealType: "lunch", date: today, imageId: img1, ingredients: [rice(100)] })).json;
+    const dupPost = await call("POST", "/meals", { name: "มื้อ 2", mealType: "dinner", date: today, imageId: img1, ingredients: [rice(100)] });
+    expect(dupPost.status).toBe(409);
+    expect(dupPost.json.error.code).toBe("image-in-use");
+
+    const meal2 = (await call("POST", "/meals", { name: "มื้อ 2", mealType: "dinner", date: today, imageId: null, ingredients: [rice(100)] })).json;
+    const dupPut = await call("PUT", `/meals/${meal2.id}`, { name: "มื้อ 2", mealType: "dinner", date: today, imageId: img1, ingredients: [rice(100)] });
+    expect(dupPut.status).toBe(409);
+    expect(dupPut.json.error.code).toBe("image-in-use");
+
+    // แก้มื้อเดิมที่ถือรูปนี้อยู่ต้องยังผ่าน
+    expect((await call("PUT", `/meals/${meal1.id}`, { name: "มื้อ 1 แก้", mealType: "lunch", date: today, imageId: img1, ingredients: [rice(150)] })).status).toBe(200);
+
+    // ทดสอบเก็บกวาดรูปกำพร้าเกิน 24 ชม.
+    const orphanOld = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
+    const orphanFresh = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
+    const oldTime = new Date(Date.now() - 25 * 60 * 60_000);
+    utimesSync(path.join(dataDir, "uploads", userId, `${orphanOld}.jpg`), oldTime, oldTime);
+    utimesSync(path.join(dataDir, "uploads", userId, `${img1}.jpg`), oldTime, oldTime);
+
+    await call("POST", "/images", { imageBase64: JPEG });
+    expect((await call("GET", `/images/${orphanOld}`)).status).toBe(404);
+    expect((await call("GET", `/images/${orphanFresh}`)).status).toBe(200);
+    expect((await call("GET", `/images/${img1}`)).status).toBe(200);
+  });
+
+  it("ฐานข้อมูลอาหารมี 100 รายการ คงลำดับเดิม 28 รายการแรก และค้นหาเมนูไทยใหม่ได้", async () => {
+    expect(FOOD_SEED).toHaveLength(100);
+    expect(FOOD_SEED[0][0]).toBe("ข้าวสวย");
+    expect(FOOD_SEED[27][0]).toBe("มันฝรั่งต้ม");
+
+    const names = new Set<string>();
+    const aliases = new Set<string>();
+    for (const [name, list, [kcal, carbG, sugarG, proteinG, fatG], serving] of FOOD_SEED) {
+      const key = name.trim().toLowerCase();
+      expect(names.has(key)).toBe(false);
+      names.add(key);
+      for (const a of list) {
+        const ak = a.trim().toLowerCase();
+        expect(aliases.has(ak)).toBe(false);
+        aliases.add(ak);
+      }
+      expect(kcal).toBeGreaterThanOrEqual(0);
+      expect(kcal).toBeLessThanOrEqual(900);
+      expect(sugarG).toBeGreaterThanOrEqual(0);
+      expect(sugarG).toBeLessThanOrEqual(carbG);
+      expect(carbG).toBeLessThanOrEqual(100);
+      expect(carbG + proteinG + fatG).toBeLessThanOrEqual(100);
+      if (serving) expect(serving[1]).toBeGreaterThan(0);
+    }
+
+    const { signUp } = setup();
+    const call = await signUp("a@example.com");
+    const krapow = (await call("GET", "/foods/search?q=" + encodeURIComponent("กะเพรา"))).json.foods;
+    expect(krapow.map((f: any) => f.name)).toContain("ข้าวกะเพราหมูสับ");
+    expect(krapow.find((f: any) => f.name === "ข้าวกะเพราหมูสับ").serving).toEqual({ label: "จาน", grams: 320 });
+    const thaiTea = (await call("GET", "/foods/search?q=" + encodeURIComponent("ชาไทย"))).json.foods;
+    expect(thaiTea[0]).toMatchObject({ name: "ชาไทยเย็น", serving: { label: "แก้ว (350 มล.)", grams: 350 } });
+  });
+
+  it("อาหารของฉัน (Custom Foods): CRUD, ค้นหา, จำกัดสิทธิ์เฉพาะเจ้าของ, และตรวจ kcal > 0", async () => {
+    const { signUp } = setup();
+    const call = await readyUser(signUp);
+    const other = await signUp("b@example.com");
+
+    expect(
+      (await call("POST", "/my-foods", { name: "น้ำเปล่า", unit: "serving", refAmount: 1, ref: { kcal: 0, carbG: 0, sugarG: 0, proteinG: 0, fatG: 0 } }))
+        .status,
+    ).toBe(400);
+
+    const created = await call("POST", "/my-foods", {
+      name: "อกไก่ปั่น",
+      unit: "serving",
+      refAmount: 1,
+      ref: { kcal: 240, carbG: 8, sugarG: 2, proteinG: 42, fatG: 3 },
+    });
+    expect(created.status).toBe(201);
+    const id = created.json.id;
+
+    expect((await call("GET", "/my-foods")).json.foods).toHaveLength(1);
+    expect((await call("GET", "/my-foods?q=" + encodeURIComponent("ไก่"))).json.foods).toHaveLength(1);
+    expect((await call("GET", "/my-foods?q=%25")).json.foods).toHaveLength(0);
+
+    expect((await other("GET", "/my-foods")).json.foods).toHaveLength(0);
+    expect((await other("PUT", `/my-foods/${id}`, { name: "ขโมย", unit: "serving", refAmount: 1, ref: { kcal: 100, carbG: null, sugarG: null, proteinG: null, fatG: null } })).status).toBe(404);
+    expect((await other("DELETE", `/my-foods/${id}`)).status).toBe(404);
+
+    const updated = await call("PUT", `/my-foods/${id}`, {
+      name: "อกไก่ปั่น สูตร 2",
+      unit: "g",
+      refAmount: 100,
+      ref: { kcal: 120, carbG: 4, sugarG: 1, proteinG: 21, fatG: 1.5 },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.json).toMatchObject({ name: "อกไก่ปั่น สูตร 2", unit: "g", refAmount: 100, ref: { kcal: 120 } });
+
+    expect((await call("DELETE", `/my-foods/${id}`)).status).toBe(200);
+    expect((await call("GET", "/my-foods")).json.foods).toHaveLength(0);
+  });
+
+  it("ออกกำลังกาย: รองรับชนิดกิจกรรมใหม่และกรอก kcal เองได้แม้ยังไม่บันทึกน้ำหนัก", async () => {
+    const { signUp } = setup();
+    const call = await signUp("a@example.com");
+
+    const missingWeight = await call("POST", "/exercises", { activity: "swimming", minutes: 30, date: today });
+    expect(missingWeight.status).toBe(400);
+    expect(missingWeight.json.error.code).toBe("weight-required");
+
+    const custom = await call("POST", "/exercises", { activity: "swimming", minutes: 30, date: today, kcal: 420 });
+    expect(custom.status).toBe(201);
+    expect(custom.json).toMatchObject({ activity: "swimming", minutes: 30, weightKg: null, kcal: 420, customKcal: true });
+
+    const editedCustom = await call("PUT", `/exercises/${custom.json.id}`, { activity: "other", minutes: 45, date: today, kcal: 310 });
+    expect(editedCustom.status).toBe(200);
+    expect(editedCustom.json).toMatchObject({ activity: "other", minutes: 45, weightKg: null, kcal: 310, customKcal: true });
+
+    expect((await call("PUT", `/exercises/${custom.json.id}`, { activity: "swimming", minutes: 30, date: today, kcal: null })).json.error.code).toBe(
+      "weight-required",
+    );
+
+    await call("PUT", "/profile", { name: "เอ", sex: "male", age: 30, heightCm: 175 });
+    await call("PUT", "/weight-logs", { date: today, weightKg: 70 });
+    const switchedToMet = await call("PUT", `/exercises/${custom.json.id}`, { activity: "swimming", minutes: 30, date: today, kcal: null });
+    expect(switchedToMet.status).toBe(200);
+    // 7 * 3.5 * 70 / 200 * 30 = 257.25 -> 257
+    expect(switchedToMet.json).toMatchObject({ activity: "swimming", minutes: 30, weightKg: 70, kcal: 257, customKcal: false });
+  });
+
+  it("POST /meals/copy: คัดลอกมื้อจากวันอื่นโดยไม่ผูกซ้ำรูปภาพและกรองตามมื้อได้", async () => {
+    const { signUp } = setup();
+    const call = await readyUser(signUp);
+    const other = await signUp("b@example.com");
+    const yesterday = addDays(today, -1);
+
+    const img = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
+    await call("POST", "/meals", { name: "ข้าวเช้า", mealType: "breakfast", date: yesterday, imageId: img, ingredients: [rice(100)] });
+    await call("POST", "/meals", { name: "แกงกลางวัน", mealType: "lunch", date: yesterday, imageId: null, ingredients: [manual] });
+
+    expect((await other("POST", "/meals/copy", { fromDate: yesterday, toDate: today })).json.error.code).toBe("no-meals");
+    expect((await call("POST", "/meals/copy", { fromDate: today, toDate: today })).json.error.code).toBe("same-date");
+    expect((await call("POST", "/meals/copy", { fromDate: yesterday, toDate: "2999-01-01" })).json.error.code).toBe("future-date");
+
+    const oneMeal = await call("POST", "/meals/copy", { fromDate: yesterday, toDate: today, mealType: "breakfast" });
+    expect(oneMeal.status).toBe(201);
+    expect(oneMeal.json.copied).toBe(1);
+    expect(oneMeal.json.meals[0]).toMatchObject({ name: "ข้าวเช้า", mealType: "breakfast", date: today, imageId: null, totals: { kcal: 130 } });
+    expect((await call("GET", `/images/${img}`)).status).toBe(200);
+
+    const allMeals = await call("POST", "/meals/copy", { fromDate: yesterday, toDate: addDays(today, -2) });
+    expect(allMeals.status).toBe(201);
+    expect(allMeals.json.copied).toBe(2);
   });
 });
 
@@ -345,16 +561,65 @@ describe("AI", () => {
     fetchMock.mockResolvedValueOnce(reply(ok));
     const res = (await call("POST", "/ai/analyze", { imageBase64: JPEG })).json;
     expect(res.quotaRemaining).toBe(1);
-    expect(res.ingredients[0]).toMatchObject({ name: "ข้าวสวย", source: "food-catalog", foodId: "seed-1", ref: { kcal: 130 } });
-    expect(res.ingredients[1]).toMatchObject({ source: "ai-estimate", ref: { kcal: 190, sugarG: null } });
+    expect(res.ingredients[0]).toMatchObject({ name: "ข้าวสวย", source: "food-catalog", foodId: "seed-1", ref: { kcal: 130 }, serving: { label: "ทัพพี", grams: 60 } });
+    expect(res.ingredients[1]).toMatchObject({ source: "ai-estimate", ref: { kcal: 190, sugarG: null }, serving: null });
 
-    // ชื่อที่มีในฐานข้อมูลไม่เรียก AI และไม่ใช้โควตา
+    // ชื่อที่มีในฐานข้อมูลไม่เรียก AI, ไม่ใช้โควตา, และใช้ปริมาณเริ่มต้นตามหน่วยบริโภคถ้ามี
     const before = fetchMock.mock.calls.length;
-    expect((await call("POST", "/ai/estimate", { name: "กล้วย" })).json.ingredient.source).toBe("food-catalog");
+    const estCatalog = (await call("POST", "/ai/estimate", { name: "กล้วย" })).json.ingredient;
+    expect(estCatalog).toMatchObject({ name: "กล้วยหอม", amount: 120, source: "food-catalog", foodId: "seed-9", serving: { label: "ผล", grams: 120 } });
     expect(fetchMock.mock.calls.length).toBe(before);
 
     fetchMock.mockResolvedValueOnce(reply({ status: "not-food", dishName: "", ingredients: [] }));
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("not-food");
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-quota");
+  });
+
+  it("/ai/estimate ไม่จับคู่ partial alias กับฐานข้อมูล แต่ส่งต่อให้ AI", async () => {
+    const { signUp } = setup({ ai, aiDailyLimit: 5 });
+    const call = await signUp("a@example.com");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockResolvedValueOnce(reply({ status: "ok", per100g: { kcal: 160, carbG: 1, sugarG: 1, proteinG: 13, fatG: 11 } }));
+
+    const res = (await call("POST", "/ai/estimate", { name: "ไข่ไก่" })).json.ingredient;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ name: "ไข่ไก่", source: "ai-estimate", foodId: null, serving: null });
+  });
+
+  it("GET /ai/quota คืนโควตาคงเหลือและนับตามการใช้งานจริง", async () => {
+    const noAi = await (await setup().signUp("noai@example.com"))("GET", "/ai/quota");
+    expect(noAi.status).toBe(503);
+    expect(noAi.json.error.code).toBe("ai-not-configured");
+
+    const { signUp } = setup({ ai, aiDailyLimit: 3 });
+    const call = await signUp("a@example.com");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect((await call("GET", "/ai/quota")).json).toEqual({ used: 0, limit: 3, remaining: 3 });
+
+    // ค้นเจอในฐานข้อมูลไม่ลดโควตา
+    expect((await call("POST", "/ai/estimate", { name: "กล้วย" })).json.quotaRemaining).toBeUndefined();
+    expect((await call("GET", "/ai/quota")).json).toEqual({ used: 0, limit: 3, remaining: 3 });
+
+    // AI ล้มเหลวคืนโควตา
+    fetchMock.mockResolvedValueOnce(new Response("down", { status: 500 }));
+    expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).status).toBe(502);
+    expect((await call("GET", "/ai/quota")).json).toEqual({ used: 0, limit: 3, remaining: 3 });
+
+    // วิเคราะห์รูปสำเร็จ ลดโควตา 1
+    fetchMock.mockResolvedValueOnce(
+      reply({ status: "ok", dishName: "ข้าว", ingredients: [{ name: "ข้าวสวย", amountG: 150, per100g: { kcal: 130, carbG: 28, sugarG: 0, proteinG: 3, fatG: 0 } }] }),
+    );
+    expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.quotaRemaining).toBe(2);
+    expect((await call("GET", "/ai/quota")).json).toEqual({ used: 1, limit: 3, remaining: 2 });
+
+    // ประมาณชื่อด้วย AI สำเร็จ ลดโควตา 1 และส่ง quotaRemaining กลับ
+    fetchMock.mockResolvedValueOnce(reply({ status: "ok", per100g: { kcal: 160, carbG: 1, sugarG: 1, proteinG: 13, fatG: 11 } }));
+    const est = await call("POST", "/ai/estimate", { name: "ไข่ไก่" });
+    expect(est.status).toBe(200);
+    expect(est.json.quotaRemaining).toBe(1);
+    expect((await call("GET", "/ai/quota")).json).toEqual({ used: 2, limit: 3, remaining: 1 });
   });
 });
