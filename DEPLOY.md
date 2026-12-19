@@ -6,18 +6,19 @@
 
 ## ติดตั้งครั้งแรก
 
-1. **สร้างโปรเจกต์ใน Vercel** จาก repo `JodCal` บน GitHub ครั้งแรก build จะไม่ผ่านจนกว่าจะทำข้อ 2 และ 3 เสร็จ
-2. **เชื่อม Supabase** เลือกทางใดทางหนึ่ง ทั้งสองทางใส่ค่าเชื่อมต่อให้ Vercel เอง ไม่ต้องคัดลอกรหัส
-   - **สร้างจาก Vercel:** หน้าโปรเจกต์ → Storage → Supabase เลือก region Singapore และแพ็กเกจ Free แล้วเชื่อมกับโปรเจกต์นี้ Supabase จะสร้าง organization ใหม่ให้เอง
-   - **ใช้ organization เดิม:** สร้างโปรเจกต์ใหม่ใน Supabase (region Singapore) แล้วเชื่อมกับ Vercel ที่หน้า Integrations ของ organization
-3. **ใส่ค่าลับ** ที่ Settings → Environment Variables เลือก Production
+1. **สร้างโปรเจกต์ใน Supabase** region Singapore แพ็กเกจ Free เก็บรหัสผ่านฐานข้อมูลไว้ และปิด Data API เพราะแอปไม่ได้ใช้
+2. **สร้างโปรเจกต์ใน Vercel** จาก repo `JodCal` บน GitHub build จะไม่ผ่านจนกว่าจะใส่ค่าในข้อ 3
+3. **ใส่ค่า** ที่ Vercel → Settings → Environment Variables เลือก Production
 
    | ชื่อ | ค่า |
    |---|---|
+   | `POSTGRES_URL` | Supabase → Connect → Transaction pooler (พอร์ต 6543) แล้วใส่รหัสผ่านแทน `[YOUR-PASSWORD]` |
+   | `SUPABASE_URL` | `https://<รหัสโปรเจกต์>.supabase.co` |
+   | `SUPABASE_SECRET_KEY` | Supabase → Settings → API Keys → Secret key |
    | `SIGNUP_CODE` | รหัสเชิญ อย่างน้อย 8 ตัว เดายาก ไม่ตั้งจะ deploy ไม่ผ่าน |
    | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | ค่าเดียวกับใน `.env` ไม่ตั้งก็ได้ แต่จะสแกนรูปไม่ได้ |
 
-4. **Deploy ใหม่** ที่ Deployments → Redeploy แล้วเปิดที่อยู่ `https://....vercel.app` สมัครด้วยรหัสเชิญ
+4. **Deploy** โดยรวมโค้ดเข้า `main` หรือกด Redeploy แล้วเปิดที่อยู่ `https://....vercel.app` สมัครด้วยรหัสเชิญ
 
 แพ็กเกจฟรีของ Supabase มีโปรเจกต์ที่ทำงานอยู่ได้ 2 โปรเจกต์ต่อคน นับรวมทุก organization
 

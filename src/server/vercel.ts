@@ -9,7 +9,7 @@ import { SupabaseImageStore } from "./images";
 
 const config = loadConfig();
 if (!config.databaseUrl || !config.supabaseUrl || !config.supabaseSecretKey)
-  throw new Error("ยังไม่ได้เชื่อม Supabase กับโปรเจกต์ Vercel: ต้องมี POSTGRES_URL, SUPABASE_URL และ SUPABASE_SECRET_KEY");
+  throw new Error("ยังไม่ได้ใส่ค่าของ Supabase ใน Vercel: ต้องมี POSTGRES_URL, SUPABASE_URL และ SUPABASE_SECRET_KEY");
 
 const app = new Hono();
 app.route(

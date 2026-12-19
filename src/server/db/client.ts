@@ -15,10 +15,13 @@ export type Db = PgDatabase<any, typeof schema>;
 /**
  * postgres-js ส่งพารามิเตอร์ที่ไม่รู้จักใน URL ต่อให้เซิร์ฟเวอร์เป็นค่าตั้งของ session
  * URL จาก Supabase มีพารามิเตอร์เฉพาะทาง (เช่น supa, pgbouncer) ซึ่ง Postgres จะปฏิเสธ จึงเก็บไว้แค่ sslmode
+ * ถ้า URL ไม่ระบุ sslmode ให้บังคับเข้ารหัส ยกเว้นฐานข้อมูลในเครื่อง
  */
 export function cleanPostgresUrl(raw: string): string {
   const url = new URL(raw);
   for (const key of [...url.searchParams.keys()]) if (key !== "sslmode") url.searchParams.delete(key);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!local && !url.searchParams.has("sslmode")) url.searchParams.set("sslmode", "require");
   return url.toString();
 }
 

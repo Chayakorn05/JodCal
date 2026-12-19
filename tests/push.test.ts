@@ -597,6 +597,8 @@ describe("ตัวตั้งเวลาสำหรับ Vercel", () => {
     expect(cleanPostgresUrl("postgres://u.ref:p%40ss@h.example.com:6543/postgres?sslmode=require&supa=base-pooler.x&pgbouncer=true")).toBe(
       "postgres://u.ref:p%40ss@h.example.com:6543/postgres?sslmode=require",
     );
+    expect(cleanPostgresUrl("postgresql://u:p@h.example.com:6543/postgres")).toBe("postgresql://u:p@h.example.com:6543/postgres?sslmode=require");
+    expect(cleanPostgresUrl("postgres://u:p@127.0.0.1:5432/postgres")).toBe("postgres://u:p@127.0.0.1:5432/postgres");
   });
 
   it("ค่าบน Vercel: ใช้โดเมน production เอง ส่วน preview เทียบกับ Host และเชื่อ IP จาก Vercel", () => {

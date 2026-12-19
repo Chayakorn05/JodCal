@@ -17,7 +17,7 @@ const config = loadConfig();
 // migration ใช้การเชื่อมต่อแบบ session ไม่ใช่ transaction pooler
 const url = process.env.POSTGRES_URL_NON_POOLING || config.databaseUrl;
 if (!url || !config.supabaseUrl || !config.supabaseSecretKey)
-  fail("ยังไม่ได้เชื่อม Supabase กับโปรเจกต์ Vercel: ต้องมี POSTGRES_URL, SUPABASE_URL และ SUPABASE_SECRET_KEY");
+  fail("ยังไม่ได้ใส่ค่าของ Supabase ใน Vercel: ต้องมี POSTGRES_URL, SUPABASE_URL และ SUPABASE_SECRET_KEY");
 if (!config.signupCode) fail("ตั้ง SIGNUP_CODE (รหัสเชิญอย่างน้อย 8 ตัว) ใน Environment Variables ก่อน ไม่อย่างนั้นใครก็สมัครได้");
 if (!config.appOrigin) fail("ไม่รู้ที่อยู่เว็บ: ตั้ง APP_ORIGIN หรือเปิด Automatically expose System Environment Variables ใน Vercel");
 
