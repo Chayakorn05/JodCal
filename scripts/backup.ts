@@ -31,6 +31,8 @@ db.close();
 
 const uploads = path.join(dataDir, "uploads");
 if (existsSync(uploads)) cpSync(uploads, path.join(target, "uploads"), { recursive: true });
+const vapid = path.join(dataDir, "vapid.json");
+if (existsSync(vapid)) cpSync(vapid, path.join(target, "vapid.json"));
 
 const old = readdirSync(backupDir)
   .filter((n) => n.startsWith("jodcal-"))

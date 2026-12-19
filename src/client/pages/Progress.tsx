@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { bmi } from "../../shared/calc";
 import { formatThaiDate, localToday } from "../../shared/dates";
 import { weightLogSchema, type Me, type WeeklyDay, type WeightLogDto } from "../../shared/schemas";
 import { api, fmt, notifyChanged, useData } from "../api";
@@ -11,6 +12,7 @@ export function Progress() {
   const today = localToday();
   const [day, setDay] = useState(today);
   const [weightKg, setWeightKg] = useState<number | null>(me.weightKg);
+  const [metric, setMetric] = useState<"weight" | "bmi">("weight");
   const { busy, error, run } = useAction();
   const logs = useData(() => api<{ logs: WeightLogDto[] }>("GET", "/weight-logs"), []);
   const week = useData(() => api<{ days: WeeklyDay[] }>("GET", `/summary/weekly?date=${date}`), [date]);
@@ -34,6 +36,15 @@ export function Progress() {
   const list = logs.data?.logs ?? [];
   const days = week.data?.days ?? [];
   const logged = days.filter((d) => d.kcal > 0);
+  const targetWeight = me.goal?.settings.targetWeightKg ?? null;
+  const targetBmi = targetWeight != null && me.heightCm != null ? bmi(targetWeight, me.heightCm) : null;
+  const avgOf = (pick: (d: WeeklyDay) => number) => (logged.length ? logged.reduce((s, d) => s + pick(d), 0) / logged.length : 0);
+  const avgKcal = avgOf((d) => d.kcal);
+  const avgCarb = avgOf((d) => d.carbG);
+  const avgProtein = avgOf((d) => d.proteinG);
+  const avgFat = avgOf((d) => d.fatG);
+  const totalBurned = days.reduce((s, d) => s + d.burnedKcal, 0);
+  const exerciseDays = days.filter((d) => d.burnedKcal > 0).length;
 
   return (
     <>
@@ -68,19 +79,46 @@ export function Progress() {
 
       <section className="card">
         <h2>น้ำหนักย้อนหลัง 1 ปี</h2>
-        <LineChart
-          title="น้ำหนัก (กก.)"
-          unit="กก."
-          data={list.map((l) => ({ date: l.date, value: l.weightKg }))}
-          target={me.goal?.settings.targetWeightKg ?? null}
-        />
-        {me.goal?.settings.targetWeightKg != null && me.weightKg != null && (
-          <p className="hint">
-            เป้าหมาย {me.goal.settings.targetWeightKg} กก.
-            {me.weightKg === me.goal.settings.targetWeightKg
-              ? " — ถึงเป้าแล้ว"
-              : ` — อีก ${fmt(Math.abs(me.weightKg - me.goal.settings.targetWeightKg), 1)} กก.`}
-          </p>
+        <div className="segmented" role="tablist" aria-label="เลือกกราฟ">
+          <button role="tab" aria-selected={metric === "weight"} onClick={() => setMetric("weight")}>
+            น้ำหนัก
+          </button>
+          <button role="tab" aria-selected={metric === "bmi"} onClick={() => setMetric("bmi")}>
+            BMI
+          </button>
+        </div>
+        {metric === "weight" ? (
+          <>
+            <LineChart
+              title="น้ำหนัก (กก.)"
+              unit="กก."
+              data={list.map((l) => ({ date: l.date, value: l.weightKg }))}
+              target={targetWeight}
+            />
+            {targetWeight != null && me.weightKg != null && (
+              <p className="hint">
+                เป้าหมาย {targetWeight} กก.
+                {me.weightKg === targetWeight
+                  ? " — ถึงเป้าแล้ว"
+                  : ` — อีก ${fmt(Math.abs(me.weightKg - targetWeight), 1)} กก.`}
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <LineChart
+              title="BMI"
+              unit=""
+              data={list.map((l) => ({ date: l.date, value: l.bmi }))}
+              target={targetBmi}
+            />
+            {me.bmi != null && (
+              <p className="hint">
+                BMI ปัจจุบัน {me.bmi}
+                {targetBmi != null && ` · เป้าหมาย ${targetBmi}`}
+              </p>
+            )}
+          </>
         )}
         {list.length > 0 && (
           <details>
@@ -120,9 +158,26 @@ export function Progress() {
           <>
             <WeekBars days={days} goal={me.goal?.kcal ?? null} />
             <p className="totals">
-              เฉลี่ยวันที่มีบันทึก{" "}
-              <strong>{logged.length ? fmt(logged.reduce((s, d) => s + d.kcal, 0) / logged.length) : 0} kcal</strong> ({logged.length} จาก 7 วัน)
+              เฉลี่ยวันที่มีบันทึก <strong>{fmt(avgKcal)} kcal</strong> ({logged.length} จาก 7 วัน)
             </p>
+            <div className="summary-grid">
+              {[
+                { label: "คาร์บเฉลี่ย", val: avgCarb, goal: me.goal?.carbG },
+                { label: "โปรตีนเฉลี่ย", val: avgProtein, goal: me.goal?.proteinG },
+                { label: "ไขมันเฉลี่ย", val: avgFat, goal: me.goal?.fatG },
+              ].map((s) => (
+                <div key={s.label} className="summary-stat">
+                  <span className="muted">{s.label}</span>
+                  <strong>{fmt(s.val)} g/วัน</strong>
+                  {s.goal != null && <span className="hint">เป้า {fmt(s.goal)} g</span>}
+                </div>
+              ))}
+              <div className="summary-stat">
+                <span className="muted">เผาผลาญ 7 วัน</span>
+                <strong>{fmt(totalBurned)} kcal</strong>
+                <span className="hint">{exerciseDays > 0 ? `${exerciseDays} วัน` : "ยังไม่มีบันทึก"}</span>
+              </div>
+            </div>
           </>
         )}
       </section>

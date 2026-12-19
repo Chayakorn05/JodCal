@@ -109,6 +109,7 @@ const ICONS = {
   chevronLeft: "M15 6l-6 6 6 6",
   chevronRight: "M9 6l6 6-6 6",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  barcode: "M4 6v12M8 6v12M11 6v12M15 6v12M17 6v12M20 6v12",
 } as const;
 export type IconName = keyof typeof ICONS;
 

@@ -1,0 +1,167 @@
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import type { Hono } from "hono";
+import { randomUUID } from "node:crypto";
+import { REMINDER_MEALS } from "../../shared/constants";
+import {
+  pushRemindersSchema,
+  pushSubscriptionSchema,
+  pushUnsubscribeSchema,
+  type MealReminderDto,
+  type PushSettingsDto,
+} from "../../shared/schemas";
+import { mealReminders, pushSubscriptions } from "../db/schema";
+import { createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
+import { createWebPushSender, loadVapidDetails, sendPushToSubscription } from "../push";
+
+const MAX_SUBSCRIPTIONS_PER_USER = 10;
+
+export function registerPushRoutes(api: Hono<AppEnv>, deps: Deps) {
+  const { db, config } = deps;
+  const vapid = loadVapidDetails(config);
+  const getSender = () => deps.pushSender ?? createWebPushSender(vapid);
+  const allowTest = createLimiter(db, "push", config.pushTestLimit);
+
+  const loadSettings = (userId: string): PushSettingsDto => {
+    const rows = db.select().from(mealReminders).where(eq(mealReminders.userId, userId)).all();
+    const byType = new Map(rows.map((r) => [r.mealType, r]));
+    const reminders: MealReminderDto[] = REMINDER_MEALS.map((m) => {
+      const row = byType.get(m.mealType);
+      return {
+        mealType: m.mealType,
+        time: row?.time ?? m.defaultTime,
+        enabled: row?.enabled ?? false,
+      };
+    });
+    const timeZone = rows[0]?.timeZone ?? config.timeZone;
+    return {
+      publicKey: vapid.publicKey,
+      timeZone,
+      reminders,
+    };
+  };
+
+  api.get("/push/settings", (c) => {
+    return c.json(loadSettings(c.get("user").id));
+  });
+
+  api.put("/push/reminders", async (c) => {
+    const input = await parseBody(c, pushRemindersSchema);
+    const userId = c.get("user").id;
+
+    db.transaction((tx) => {
+      for (const item of input.reminders) {
+        const existing = tx
+          .select()
+          .from(mealReminders)
+          .where(and(eq(mealReminders.userId, userId), eq(mealReminders.mealType, item.mealType)))
+          .get();
+        if (!existing) {
+          tx.insert(mealReminders)
+            .values({
+              userId,
+              mealType: item.mealType,
+              time: item.time,
+              enabled: item.enabled,
+              timeZone: input.timeZone,
+              lastSentDay: null,
+            })
+            .run();
+        } else {
+          // รีเซ็ตวันที่ส่งล่าสุดเฉพาะเมื่อเวลาหรือสถานะเปิด/ปิดเปลี่ยน
+          const resetLastSent = existing.time !== item.time || existing.enabled !== item.enabled;
+          tx.update(mealReminders)
+            .set({
+              time: item.time,
+              enabled: item.enabled,
+              timeZone: input.timeZone,
+              ...(resetLastSent ? { lastSentDay: null } : {}),
+            })
+            .where(and(eq(mealReminders.userId, userId), eq(mealReminders.mealType, item.mealType)))
+            .run();
+        }
+      }
+    });
+
+    return c.json(loadSettings(userId));
+  });
+
+  api.post("/push/subscribe", async (c) => {
+    const input = await parseBody(c, pushSubscriptionSchema);
+    const userId = c.get("user").id;
+    const now = Date.now();
+
+    db.transaction((tx) => {
+      tx.insert(pushSubscriptions)
+        .values({
+          id: randomUUID(),
+          userId,
+          endpoint: input.endpoint,
+          p256dh: input.keys.p256dh,
+          auth: input.keys.auth,
+          createdAt: now,
+        })
+        .onConflictDoUpdate({
+          target: pushSubscriptions.endpoint,
+          set: {
+            userId,
+            p256dh: input.keys.p256dh,
+            auth: input.keys.auth,
+            createdAt: now,
+          },
+        })
+        .run();
+
+      const own = tx
+        .select({ id: pushSubscriptions.id, endpoint: pushSubscriptions.endpoint })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.userId, userId))
+        .orderBy(sql`${pushSubscriptions.createdAt} ASC, rowid ASC`)
+        .all();
+
+      const excess = own.length - MAX_SUBSCRIPTIONS_PER_USER;
+      if (excess > 0) {
+        const toDelete = own
+          .filter((r) => r.endpoint !== input.endpoint)
+          .slice(0, excess)
+          .map((r) => r.id);
+        if (toDelete.length > 0) {
+          tx.delete(pushSubscriptions)
+            .where(and(eq(pushSubscriptions.userId, userId), ne(pushSubscriptions.endpoint, input.endpoint), inArray(pushSubscriptions.id, toDelete)))
+            .run();
+        }
+      }
+    });
+
+    return c.json({ ok: true });
+  });
+
+  api.post("/push/unsubscribe", async (c) => {
+    const input = await parseBody(c, pushUnsubscribeSchema);
+    db.delete(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.userId, c.get("user").id), eq(pushSubscriptions.endpoint, input.endpoint)))
+      .run();
+    return c.json({ ok: true });
+  });
+
+  api.post("/push/test", async (c) => {
+    const userId = c.get("user").id;
+    if (!allowTest(userId)) {
+      throw new HttpError(429, "too-many-requests", "ส่งแจ้งเตือนทดสอบบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+    }
+    const subs = db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)).all();
+    const sender = getSender();
+    let sent = 0;
+    let failed = 0;
+    const payload = {
+      title: "ทดสอบแจ้งเตือน JodCal",
+      body: "การแจ้งเตือนมื้ออาหารบนอุปกรณ์นี้พร้อมใช้งานแล้ว",
+      url: "/#/log",
+      tag: "meal-test",
+    };
+    for (const sub of subs) {
+      if (await sendPushToSubscription(db, sender, sub, payload)) sent += 1;
+      else failed += 1;
+    }
+    return c.json({ sent, failed });
+  });
+}
