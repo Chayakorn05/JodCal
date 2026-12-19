@@ -5,6 +5,7 @@ import { registerActivityRoutes } from "./routes/activity";
 import { registerAiRoutes } from "./routes/ai";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerBarcodeRoutes } from "./routes/barcode";
+import { registerCronRoutes } from "./routes/cron";
 import { registerMealRoutes } from "./routes/meals";
 import { registerProfileRoutes } from "./routes/profile";
 import { registerPushRoutes } from "./routes/push";
@@ -22,6 +23,7 @@ export function createApi(deps: Deps): Hono<AppEnv> {
   api.notFound((c) => c.json({ error: { code: "not-found", message: "ไม่พบข้อมูล" } }, 404));
 
   api.use("*", securityHeaders);
+  registerCronRoutes(api, deps);
 
   // กัน CSRF: คำขอที่แก้ข้อมูลต้องมี Origin ตรงกับเว็บและเป็น JSON
   api.use("*", async (c, next) => {

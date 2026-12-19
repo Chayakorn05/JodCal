@@ -1,26 +1,46 @@
-import { eq } from "drizzle-orm";
-import { existsSync, mkdtempSync, utimesSync } from "node:fs";
+import { eq, inArray } from "drizzle-orm";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, dateInZone, localToday } from "../src/shared/dates";
 import { createApi } from "../src/server/app";
 import { loadConfig, type Config } from "../src/server/config";
-import { openDb, type Db } from "../src/server/db/client";
+import type { Db } from "../src/server/db/client";
 import { FOOD_SEED, seedSourceNote, USDA_FDC_IDS } from "../src/server/db/foods-seed";
-import { aiScans, mealIngredients, meals, rateLimitHits } from "../src/server/db/schema";
+import { aiScans, images as imagesTable, mealIngredients, meals, rateLimitHits } from "../src/server/db/schema";
 import { createLimiter, securityHeaders } from "../src/server/http";
+import { LocalImageStore, SupabaseImageStore, type ImageStore, type SupabaseClientLike } from "../src/server/images";
+import { closeDb, createTestDb, resetTestDb } from "./db-helper";
 
 const ORIGIN = "http://localhost";
 const today = localToday();
 // JPEG ปลอมขนาดเล็ก: มีแค่ magic bytes ก็พอสำหรับการตรวจฝั่ง server
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]).toString("base64");
 
-function setup(overrides: Partial<Config> = {}, db: Db = openDb(":memory:")) {
+let testDb: Db;
+const tempDirs: string[] = [];
+
+beforeAll(async () => {
+  testDb = await createTestDb();
+});
+
+beforeEach(async () => {
+  await resetTestDb(testDb);
+});
+
+afterAll(async () => {
+  await closeDb(testDb);
+});
+
+function setup(overrides: Partial<Config> & { images?: ImageStore } = {}, db: Db = testDb) {
   const dataDir = mkdtempSync(path.join(tmpdir(), "jodcal-"));
-  const config = { ...loadConfig({}), dataDir, ...overrides };
-  const api = createApi({ db, config });
+  tempDirs.push(dataDir);
+  const { images: customImages, ...configOverrides } = overrides;
+  const config = { ...loadConfig({}), dataDir, ...configOverrides };
+  const images = customImages ?? new LocalImageStore(dataDir);
+  const api = createApi({ db, config, images });
 
   const client = () => {
     let cookie = "";
@@ -44,7 +64,7 @@ function setup(overrides: Partial<Config> = {}, db: Db = openDb(":memory:")) {
     return call;
   };
 
-  return { client, signUp, dataDir, api, db, config };
+  return { client, signUp, dataDir, api, db, config, images };
 }
 
 const readyUser = async (signUp: ReturnType<typeof setup>["signUp"], email = "a@example.com") => {
@@ -68,6 +88,9 @@ const manual = { name: "แกงบ้าน", amount: 200, refAmount: 100, ref
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  while (tempDirs.length) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
 });
 
 describe("บัญชีและ session", () => {
@@ -87,6 +110,20 @@ describe("บัญชีและ session", () => {
 
     expect((await call("POST", "/auth/logout")).status).toBe(200);
     expect((await call("GET", "/auth/me")).status).toBe(401);
+  });
+
+  it("สมัครอีเมลเดียวกันพร้อมกันได้ 201 หนึ่งครั้งและ 409 ที่เหลือ (ไม่ 500)", async () => {
+    const { client } = setup();
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        client()("POST", "/auth/register", { email: "race@example.com", password: "password123", name: "แข่ง" }),
+      ),
+    );
+    const statuses = responses.map((r) => r.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    for (const r of responses.filter((res) => res.status === 409)) {
+      expect(r.json.error.code).toBe("email-taken");
+    }
   });
 
   it("เปลี่ยนรหัสผ่าน: ต้องใช้รหัสเดิม และออกจากระบบเครื่องอื่น", async () => {
@@ -247,17 +284,124 @@ describe("อาหาร ออกกำลังกาย และสรุ�
   });
 
   it("รูปอาหารเก็บเป็นไฟล์ เปิดได้เฉพาะเจ้าของ และถูกลบพร้อมมื้อ", async () => {
-    const { signUp } = setup();
+    const { signUp, db } = setup();
     const call = await readyUser(signUp);
     const other = await signUp("b@example.com");
     const { imageId } = (await call("POST", "/images", { imageBase64: JPEG })).json;
     expect((await call("GET", `/images/${imageId}`)).status).toBe(200);
     expect((await other("GET", `/images/${imageId}`)).status).toBe(404);
     expect((await call("POST", "/images", { imageBase64: Buffer.alloc(200, 65).toString("base64") })).status).toBe(400);
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.id, imageId))).toHaveLength(1);
 
     const meal = (await call("POST", "/meals", { name: "ข้าว", mealType: "dinner", date: today, imageId, ingredients: [rice(100)] })).json;
     await call("DELETE", `/meals/${meal.id}`);
     expect((await call("GET", `/images/${imageId}`)).status).toBe(404);
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.id, imageId))).toHaveLength(0);
+  });
+
+  it("ลบไฟล์รูปล้มเหลว: คำขอยังสำเร็จ, log ไว้, และแถวใน images ยังอยู่เพื่อลองใหม่ได้", async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), "jodcal-imgfail-"));
+    tempDirs.push(dataDir);
+    const local = new LocalImageStore(dataDir);
+    let failRemove = true;
+    const flakyStore: ImageStore = {
+      put: (u, id, b) => local.put(u, id, b),
+      get: (u, id) => local.get(u, id),
+      remove: async (u, ids) => {
+        if (failRemove) throw new Error("storage remove failed");
+        return local.remove(u, ids);
+      },
+      removeUser: (u) => local.removeUser(u),
+    };
+
+    const { signUp, db } = setup({ dataDir, images: flakyStore });
+    const call = await readyUser(signUp);
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { imageId } = (await call("POST", "/images", { imageBase64: JPEG })).json;
+    const meal = (await call("POST", "/meals", { name: "ข้าว", mealType: "lunch", date: today, imageId, ingredients: [rice(100)] })).json;
+
+    const del = await call("DELETE", `/meals/${meal.id}`);
+    expect(del.status).toBe(200);
+    expect(errSpy).toHaveBeenCalled();
+    // แถวใน images ยังอยู่เพราะลบไฟล์ล้มเหลว
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.id, imageId))).toHaveLength(1);
+    expect(await local.get((await call("GET", "/auth/me")).json.id, imageId)).not.toBeNull();
+
+    // เมื่อ storage กลับมาทำงานและรูปเก่าเกิน 24 ชม. อัปโหลดใหม่จะเก็บกวาดและลบแถวสำเร็จ
+    failRemove = false;
+    await db
+      .update(imagesTable)
+      .set({ createdAt: Date.now() - 25 * 60 * 60_000 })
+      .where(eq(imagesTable.id, imageId));
+    await call("POST", "/images", { imageBase64: JPEG });
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.id, imageId))).toHaveLength(0);
+    expect((await call("GET", `/images/${imageId}`)).status).toBe(404);
+  });
+
+  it("SupabaseImageStore ใช้ bucket, path userId/id.jpg และ list แบ่งหน้าจนหมดเมื่อลบผู้ใช้", async () => {
+    const calls: { method: string; args: unknown[] }[] = [];
+    const totalFiles = 205;
+    const allObjects = Array.from({ length: totalFiles }, (_, i) => ({
+      name: `img-${String(i).padStart(3, "0")}.jpg`,
+      id: `obj-${i}` as string | null,
+    }));
+    // แทรกโฟลเดอร์ปลอม (id: null) เพื่อตรวจว่าไม่ถูกรวมเป็นไฟล์
+    const bucketEntries: { name: string; id: string | null }[] = [{ name: "nested-folder", id: null }, ...allObjects];
+
+    const fakeClient: SupabaseClientLike = {
+      storage: {
+        from(bucketId: string) {
+          expect(bucketId).toBe("meal-photos");
+          return {
+            async upload(p, body, options) {
+              calls.push({ method: "upload", args: [p, body, options] });
+              return { error: null };
+            },
+            async download(p) {
+              calls.push({ method: "download", args: [p] });
+              if (p.endsWith("missing.jpg")) {
+                return { data: null, error: { status: 400, statusCode: "404", message: "Object not found" } };
+              }
+              return { data: new Blob([new Uint8Array([1, 2, 3])]), error: null };
+            },
+            async remove(paths) {
+              calls.push({ method: "remove", args: [paths] });
+              return { error: null };
+            },
+            async list(prefix, options) {
+              calls.push({ method: "list", args: [prefix, options] });
+              const offset = options?.offset ?? 0;
+              const limit = options?.limit ?? 100;
+              return { data: bucketEntries.slice(offset, offset + limit), error: null };
+            },
+          };
+        },
+      },
+    };
+
+    const store = new SupabaseImageStore(fakeClient);
+    await store.put("u1", "img1", new Uint8Array([0xff, 0xd8, 0xff]));
+    expect(calls[0]).toEqual({
+      method: "upload",
+      args: ["u1/img1.jpg", new Uint8Array([0xff, 0xd8, 0xff]), { contentType: "image/jpeg", upsert: false }],
+    });
+
+    const got = await store.get("u1", "img1");
+    expect(got).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await store.get("u1", "missing")).toBeNull();
+
+    await store.remove("u1", ["a", "b"]);
+    expect(calls.find((c) => c.method === "remove")?.args[0]).toEqual(["u1/a.jpg", "u1/b.jpg"]);
+
+    calls.length = 0;
+    await store.removeUser("u1");
+    const listCalls = calls.filter((c) => c.method === "list");
+    expect(listCalls.map((c) => (c.args[1] as { offset: number }).offset)).toEqual([0, 100, 200]);
+    const removedPaths = calls.filter((c) => c.method === "remove").flatMap((c) => c.args[0] as string[]);
+    expect(removedPaths).toHaveLength(totalFiles);
+    expect(removedPaths[0]).toBe("u1/img-000.jpg");
+    expect(removedPaths[totalFiles - 1]).toBe(`u1/img-${totalFiles - 1}.jpg`);
   });
 
   it("แก้ไขออกกำลังกาย: คิดพลังงานใหม่จากน้ำหนัก ณ ตอนบันทึก และแก้ได้เฉพาะเจ้าของ", async () => {
@@ -320,6 +464,8 @@ describe("อาหาร ออกกำลังกาย และสรุ�
   it("กินบ่อย: เรียงตามจำนวนครั้ง และคืนครั้งล่าสุดของแต่ละชื่อ", async () => {
     const { signUp } = setup();
     const call = await readyUser(signUp);
+    let t = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => (t += 100));
     const log = (name: string, grams: number) =>
       call("POST", "/meals", { name, mealType: "lunch", date: today, imageId: null, ingredients: [rice(grams)] });
     await log("ข้าวเปล่า", 100);
@@ -367,9 +513,8 @@ describe("อาหาร ออกกำลังกาย และสรุ�
   });
 
   it("กันรูปผูกซ้ำข้ามมื้อ และลบรูปกำพร้าที่เก่าเกิน 24 ชั่วโมงเมื่ออัปโหลดรูปใหม่", async () => {
-    const { signUp, dataDir } = setup();
+    const { signUp, db } = setup();
     const call = await readyUser(signUp);
-    const userId = (await call("GET", "/auth/me")).json.id;
 
     const img1 = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
     const meal1 = (await call("POST", "/meals", { name: "มื้อ 1", mealType: "lunch", date: today, imageId: img1, ingredients: [rice(100)] })).json;
@@ -385,15 +530,15 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     // แก้มื้อเดิมที่ถือรูปนี้อยู่ต้องยังผ่าน
     expect((await call("PUT", `/meals/${meal1.id}`, { name: "มื้อ 1 แก้", mealType: "lunch", date: today, imageId: img1, ingredients: [rice(150)] })).status).toBe(200);
 
-    // ทดสอบเก็บกวาดรูปกำพร้าเกิน 24 ชม.
+    // ทดสอบเก็บกวาดรูปกำพร้าเกิน 24 ชม. จากตาราง images
     const orphanOld = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
     const orphanFresh = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId;
-    const oldTime = new Date(Date.now() - 25 * 60 * 60_000);
-    utimesSync(path.join(dataDir, "uploads", userId, `${orphanOld}.jpg`), oldTime, oldTime);
-    utimesSync(path.join(dataDir, "uploads", userId, `${img1}.jpg`), oldTime, oldTime);
+    const oldTime = Date.now() - 25 * 60 * 60_000;
+    await db.update(imagesTable).set({ createdAt: oldTime }).where(inArray(imagesTable.id, [orphanOld, img1]));
 
     await call("POST", "/images", { imageBase64: JPEG });
     expect((await call("GET", `/images/${orphanOld}`)).status).toBe(404);
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.id, orphanOld))).toHaveLength(0);
     expect((await call("GET", `/images/${orphanFresh}`)).status).toBe(200);
     expect((await call("GET", `/images/${img1}`)).status).toBe(200);
   });
@@ -661,11 +806,13 @@ describe("PDPA และ Production Hardening", () => {
     const other = await readyUser(signUp, "other@example.com");
 
     await call("PUT", "/goals", { source: "suggested", mode: "maintain", activity: "moderate", targetWeightKg: null });
-    await call("POST", "/meals", { name: "มื้อเจ้าของ", mealType: "lunch", date: today, imageId: null, ingredients: [rice(150)] });
+    const imgId = (await call("POST", "/images", { imageBase64: JPEG })).json.imageId as string;
+    await call("POST", "/meals", { name: "มื้อเจ้าของ", mealType: "lunch", date: today, imageId: imgId, ingredients: [rice(150)] });
     await call("POST", "/exercises", { activity: "run", minutes: 30, date: today });
     await call("POST", "/my-foods", { name: "เวย์เจ้าของ", unit: "serving", refAmount: 1, ref: { kcal: 120, carbG: 3, sugarG: 1, proteinG: 24, fatG: 1 } });
 
-    await other("POST", "/meals", { name: "มื้อคนอื่น", mealType: "dinner", date: today, imageId: null, ingredients: [manual] });
+    const otherImgId = (await other("POST", "/images", { imageBase64: JPEG })).json.imageId as string;
+    await other("POST", "/meals", { name: "มื้อคนอื่น", mealType: "dinner", date: today, imageId: otherImgId, ingredients: [manual] });
     await other("POST", "/exercises", { activity: "walk", minutes: 20, date: today });
     await other("POST", "/my-foods", { name: "อาหารคนอื่น", unit: "serving", refAmount: 1, ref: { kcal: 200, carbG: 10, sugarG: 2, proteinG: 10, fatG: 10 } });
 
@@ -679,6 +826,7 @@ describe("PDPA และ Production Hardening", () => {
     expect(raw).not.toContain("other@example.com");
     expect(raw).not.toContain("มื้อคนอื่น");
     expect(raw).not.toContain("อาหารคนอื่น");
+    expect(raw).not.toContain(otherImgId);
 
     expect(res.json.profile).toMatchObject({
       email: "owner@example.com",
@@ -694,39 +842,45 @@ describe("PDPA และ Production Hardening", () => {
     expect(res.json.meals[0].ingredients).toHaveLength(1);
     expect(res.json.exercises).toHaveLength(1);
     expect(res.json.userFoods).toHaveLength(1);
+    expect(res.json.images).toHaveLength(1);
+    expect(res.json.images[0].id).toBe(imgId);
 
     // ทดสอบแบ่งชุดละไม่เกิน 500 id เมื่อมีมื้ออาหารมากกว่า 500 มื้อ
     const ownerId = res.json.profile.id as string;
-    db.transaction((tx) => {
-      for (let i = 0; i < 505; i++) {
-        const mealId = `bulk-meal-${i}`;
-        tx.insert(meals)
-          .values({ id: mealId, userId: ownerId, name: `มื้อ-${i}`, mealType: "lunch", date: today, imageId: null, kcal: 100, createdAt: i })
-          .run();
-        tx.insert(mealIngredients)
-          .values({
-            id: `bulk-ing-${i}`,
-            mealId,
-            position: 0,
-            name: "ข้าว",
-            amount: 100,
-            refAmount: 100,
-            unit: "g",
-            refKcal: 100,
-            refCarbG: null,
-            refSugarG: null,
-            refProteinG: null,
-            refFatG: null,
-            kcal: 100,
-            carbG: null,
-            sugarG: null,
-            proteinG: null,
-            fatG: null,
-            source: "manual",
-            foodId: null,
-          })
-          .run();
-      }
+    const bulkMeals = Array.from({ length: 505 }, (_, i) => ({
+      id: `bulk-meal-${i}`,
+      userId: ownerId,
+      name: `มื้อ-${i}`,
+      mealType: "lunch" as const,
+      date: today,
+      imageId: null,
+      kcal: 100,
+      createdAt: i,
+    }));
+    const bulkIngs = Array.from({ length: 505 }, (_, i) => ({
+      id: `bulk-ing-${i}`,
+      mealId: `bulk-meal-${i}`,
+      position: 0,
+      name: "ข้าว",
+      amount: 100,
+      refAmount: 100,
+      unit: "g" as const,
+      refKcal: 100,
+      refCarbG: null,
+      refSugarG: null,
+      refProteinG: null,
+      refFatG: null,
+      kcal: 100,
+      carbG: null,
+      sugarG: null,
+      proteinG: null,
+      fatG: null,
+      source: "manual" as const,
+      foodId: null,
+    }));
+    await db.transaction(async (tx) => {
+      await tx.insert(meals).values(bulkMeals);
+      await tx.insert(mealIngredients).values(bulkIngs);
     });
     const bulkRes = await call("GET", "/account/export");
     expect(bulkRes.status).toBe(200);
@@ -751,7 +905,7 @@ describe("PDPA และ Production Hardening", () => {
       vi.fn().mockImplementation(async () => reply({ status: "ok", per100g: { kcal: 160, carbG: 1, sugarG: 1, proteinG: 13, fatG: 11 } })),
     );
     expect((await call("POST", "/ai/estimate", { name: "ไข่ไก่" })).status).toBe(200);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `ai:${userId}`)).all()).toHaveLength(1);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `ai:${userId}`))).toHaveLength(1);
 
     expect((await client()("POST", "/account/delete", { currentPassword: "password123" })).status).toBe(401);
 
@@ -765,21 +919,23 @@ describe("PDPA และ Production Hardening", () => {
     expect(del.json).toEqual({ ok: true });
     expect(del.setCookie).toContain("Max-Age=0");
     // ตรวจก่อนลองล็อกอินซ้ำ เพราะการล็อกอินจะเพิ่มแถวอีเมลใหม่
-    expect(JSON.stringify(db.select().from(rateLimitHits).all())).not.toContain("victim@example.com");
+    expect(JSON.stringify(await db.select().from(rateLimitHits))).not.toContain("victim@example.com");
 
     expect((await call("GET", "/auth/me")).status).toBe(401);
     expect((await client()("POST", "/auth/login", { email: "victim@example.com", password: "password123" })).status).toBe(401);
     expect(existsSync(path.join(dataDir, "uploads", userId))).toBe(false);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `ai:${userId}`)).all()).toHaveLength(0);
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.userId, userId))).toHaveLength(0);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `ai:${userId}`))).toHaveLength(0);
 
     // ข้อมูลและรูปของผู้ใช้อื่นยังอยู่ครบ
     expect((await other("GET", "/auth/me")).status).toBe(200);
     expect((await other("GET", `/images/${otherImg}`)).status).toBe(200);
     expect(existsSync(path.join(dataDir, "uploads", otherId))).toBe(true);
+    expect(await db.select().from(imagesTable).where(eq(imagesTable.userId, otherId))).toHaveLength(1);
   });
 
-  it("Rate limiter เก็บใน SQLite: คงอยู่หลังสร้าง createApi ใหม่ แยก scope และไม่เพิ่มแถวเมื่อครบ max", async () => {
-    const db = openDb(":memory:");
+  it("Rate limiter เก็บในฐานข้อมูล: คงอยู่หลังสร้าง createApi ใหม่ แยก scope และไม่เพิ่มแถวเมื่อครบ max", async () => {
+    const db = testDb;
     const opts = { ai, trustProxy: true, loginLimit: { max: 2, windowMs: 60_000 }, aiBurstLimit: { max: 2, windowMs: 60_000 } };
 
     // จำลองการรันรอบแรก (แยก IP ระหว่างการล็อกอินกับการสมัคร)
@@ -810,25 +966,33 @@ describe("PDPA และ Production Hardening", () => {
     expect(burst.json.error.code).toBe("ai-burst");
 
     // ทดสอบแยก scope, วันหมดอายุ และไม่เพิ่มแถวเมื่อครบ max
+    await resetTestDb(db);
     const nowSpy = vi.spyOn(Date, "now");
-    const limitDb = openDb(":memory:");
-    const loginLim = createLimiter(limitDb, "login", { max: 2, windowMs: 1_000 });
-    const aiLim = createLimiter(limitDb, "ai", { max: 2, windowMs: 5_000 });
+    const loginLim = createLimiter(db, "login", { max: 2, windowMs: 1_000 });
+    const aiLim = createLimiter(db, "ai", { max: 2, windowMs: 5_000 });
 
     nowSpy.mockReturnValue(10_000);
-    expect(loginLim("same")).toBe(true);
-    expect(aiLim("same")).toBe(true);
-    expect(loginLim("same")).toBe(true);
-    expect(loginLim("same")).toBe(false);
+    expect(await loginLim("same")).toBe(true);
+    expect(await aiLim("same")).toBe(true);
+    expect(await loginLim("same")).toBe(true);
+    expect(await loginLim("same")).toBe(false);
     // เมื่อครบ max แล้วต้องไม่เพิ่มแถวเกิน 2 แถว
-    expect(limitDb.select().from(rateLimitHits).where(eq(rateLimitHits.key, "login:same")).all()).toHaveLength(2);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, "login:same"))).toHaveLength(2);
 
     // เลย windowMs ของ login (1,000ms) แต่ยังไม่เลยของ ai (5,000ms): login ลบเฉพาะของ scope ตัวเอง ไม่ลบของ ai
     nowSpy.mockReturnValue(11_000);
-    expect(loginLim("same")).toBe(true);
-    expect(limitDb.select().from(rateLimitHits).where(eq(rateLimitHits.key, "ai:same")).all()).toHaveLength(1);
-    expect(aiLim("same")).toBe(true);
-    expect(aiLim("same")).toBe(false);
+    expect(await loginLim("same")).toBe(true);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, "ai:same"))).toHaveLength(1);
+    expect(await aiLim("same")).toBe(true);
+    expect(await aiLim("same")).toBe(false);
+  });
+
+  it("Rate limiter ยิงพร้อมกัน 20 ครั้งที่ max 5 ต้องผ่านแค่ 5 ครั้ง", async () => {
+    const allow = createLimiter(testDb, "burst", { max: 5, windowMs: 60_000 });
+    const results = await Promise.all(Array.from({ length: 20 }, () => allow("concurrent-key")));
+    expect(results.filter(Boolean)).toHaveLength(5);
+    expect(results.filter((x) => !x)).toHaveLength(15);
+    expect(await testDb.select().from(rateLimitHits).where(eq(rateLimitHits.key, "burst:concurrent-key"))).toHaveLength(5);
   });
 
   it("Security headers ติดไปกับทุก response รวมถึงหน้า static และ error response", async () => {
@@ -913,7 +1077,7 @@ describe("สถิติการแก้ผลสแกน AI", () => {
     const scanId = analyzed.json.scanId as string;
     expect(scanId).toBeTypeOf("string");
 
-    const beforeSave = db.select().from(aiScans).where(eq(aiScans.id, scanId)).get()!;
+    const beforeSave = (await db.select().from(aiScans).where(eq(aiScans.id, scanId)))[0]!;
     expect(beforeSave).toMatchObject({
       model: "test-model",
       hadDishHint: false,
@@ -944,7 +1108,7 @@ describe("สถิติการแก้ผลสแกน AI", () => {
     expect(saved.status).toBe(201);
     expect("scanId" in saved.json).toBe(false);
 
-    const afterSave = db.select().from(aiScans).where(eq(aiScans.id, scanId)).get()!;
+    const afterSave = (await db.select().from(aiScans).where(eq(aiScans.id, scanId)))[0]!;
     expect(afterSave.savedAt).toBeTypeOf("number");
     expect(afterSave).toMatchObject({
       finalKcal: 500, // 195 + 285 + 20
@@ -978,7 +1142,7 @@ describe("สถิติการแก้ผลสแกน AI", () => {
     expect(updated.status).toBe(200);
     expect("scanId" in updated.json).toBe(false);
 
-    const row2 = db.select().from(aiScans).where(eq(aiScans.id, scanId2)).get()!;
+    const row2 = (await db.select().from(aiScans).where(eq(aiScans.id, scanId2)))[0]!;
     expect(row2).toMatchObject({
       hadDishHint: true,
       aiDishName: "ต้มยำกุ้ง",
@@ -1019,7 +1183,7 @@ describe("สถิติการแก้ผลสแกน AI", () => {
       ingredients: [manual],
     });
     expect(resOther.status).toBe(201);
-    expect(db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)).get()!.savedAt).toBeNull();
+    expect((await db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)))[0]!.savedAt).toBeNull();
 
     // 2) scanId ไม่มีจริง -> มื้อยังบันทึกได้ปกติ
     const resMissing = await owner("POST", "/meals", {
@@ -1042,7 +1206,7 @@ describe("สถิติการแก้ผลสแกน AI", () => {
       ingredients: [rice(100)],
     });
     expect(first.status).toBe(201);
-    const snapshot = db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)).get()!;
+    const snapshot = (await db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)))[0]!;
     expect(snapshot.finalKcal).toBe(130);
 
     const reused = await owner("POST", "/meals", {
@@ -1054,7 +1218,7 @@ describe("สถิติการแก้ผลสแกน AI", () => {
       ingredients: [manual],
     });
     expect(reused.status).toBe(201);
-    const afterReuse = db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)).get()!;
+    const afterReuse = (await db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)))[0]!;
     expect(afterReuse).toEqual(snapshot);
   });
 
@@ -1097,8 +1261,8 @@ describe("สถิติการแก้ผลสแกน AI", () => {
 
     const del = await owner("POST", "/account/delete", { currentPassword: "password123" });
     expect(del.status).toBe(200);
-    expect(db.select().from(aiScans).where(eq(aiScans.id, ownerScanId)).all()).toHaveLength(0);
-    expect(db.select().from(aiScans).where(eq(aiScans.id, otherScanId)).all()).toHaveLength(1);
+    expect(await db.select().from(aiScans).where(eq(aiScans.id, ownerScanId))).toHaveLength(0);
+    expect(await db.select().from(aiScans).where(eq(aiScans.id, otherScanId))).toHaveLength(1);
   });
 
   it("ถ้า insert ai_scans ล้มเหลวตอนวิเคราะห์รูป ให้ warn และคืน scanId: null โดยการสแกนยังสำเร็จ", async () => {
@@ -1115,9 +1279,11 @@ describe("สถิติการแก้ผลสแกน AI", () => {
       ),
     );
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.spyOn(db, "insert").mockImplementationOnce(() => {
-      throw new Error("simulated db insert failure");
-    });
+    const origInsert = db.insert.bind(db);
+    vi.spyOn(db, "insert").mockImplementation(((table: unknown) => {
+      if (table === aiScans) throw new Error("simulated db insert failure");
+      return origInsert(table as any);
+    }) as typeof db.insert);
 
     const res = await call("POST", "/ai/analyze", { imageBase64: JPEG });
     expect(res.status).toBe(200);

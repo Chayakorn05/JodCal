@@ -1,11 +1,9 @@
 import { and, eq, isNull, ne, or } from "drizzle-orm";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { generateVAPIDKeys, sendNotification } from "web-push";
 import type { ReminderMealType } from "../shared/constants";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
-import { mealReminders, meals, pushSubscriptions, type PushSubscriptionRow } from "./db/schema";
+import { appSettings, mealReminders, meals, pushSubscriptions, type PushSubscriptionRow } from "./db/schema";
 import type { Deps } from "./http";
 
 export interface VapidDetails {
@@ -30,6 +28,8 @@ export interface PushPayload {
 export interface PushSender {
   send(sub: PushSubscriptionData, payload: PushPayload): Promise<void>;
 }
+
+const VAPID_SETTINGS_KEY = "vapid_keys";
 
 const REMINDER_MESSAGES: Record<ReminderMealType, { title: string; body: string }> = {
   breakfast: {
@@ -68,16 +68,17 @@ export function resolveVapidSubject(config: Config): string {
   return "mailto:admin@example.com";
 }
 
-function readVapidFile(filePath: string): { publicKey: string; privateKey: string } {
-  const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<{ publicKey: string; privateKey: string }>;
-  if (!parsed.publicKey || !parsed.privateKey) {
-    throw new Error(`ไฟล์ ${filePath} ไม่มี publicKey หรือ privateKey`);
+function parseVapidValue(raw: unknown): { publicKey: string; privateKey: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Partial<{ publicKey: unknown; privateKey: unknown }>;
+  if (typeof obj.publicKey !== "string" || !obj.publicKey || typeof obj.privateKey !== "string" || !obj.privateKey) {
+    return null;
   }
-  return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
+  return { publicKey: obj.publicKey, privateKey: obj.privateKey };
 }
 
-/** อ่านคีย์ VAPID จาก env ถ้าตั้งครบทั้งคู่ มิฉะนั้นสร้างและเก็บที่ DATA_DIR/vapid.json */
-export function loadVapidDetails(config: Config): VapidDetails {
+/** อ่านคีย์ VAPID จาก env ถ้าตั้งครบทั้งคู่ มิฉะนั้นสร้างและเก็บในตาราง app_settings */
+export async function loadVapidDetails(db: Db, config: Config): Promise<VapidDetails> {
   const subject = resolveVapidSubject(config);
   if (config.vapidPublicKey && config.vapidPrivateKey) {
     return {
@@ -87,25 +88,24 @@ export function loadVapidDetails(config: Config): VapidDetails {
     };
   }
 
-  const vapidPath = path.join(config.dataDir, "vapid.json");
-  if (existsSync(vapidPath)) {
-    const keys = readVapidFile(vapidPath);
-    return { subject, ...keys };
-  }
+  const [existing] = await db.select().from(appSettings).where(eq(appSettings.key, VAPID_SETTINGS_KEY)).limit(1);
+  const existingKeys = parseVapidValue(existing?.value);
+  if (existingKeys) return { subject, ...existingKeys };
 
-  mkdirSync(config.dataDir, { recursive: true });
   const generated = generateVAPIDKeys();
-  const content = JSON.stringify({ publicKey: generated.publicKey, privateKey: generated.privateKey }, null, 2);
-  try {
-    writeFileSync(vapidPath, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
-    return { subject, publicKey: generated.publicKey, privateKey: generated.privateKey };
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-      const keys = readVapidFile(vapidPath);
-      return { subject, ...keys };
-    }
-    throw err;
-  }
+  // ใช้ INSERT ... ON CONFLICT DO NOTHING แล้วอ่านกลับ เพื่อให้อินสแตนซ์ที่เริ่มพร้อมกันได้คีย์ชุดเดียวกัน
+  await db
+    .insert(appSettings)
+    .values({
+      key: VAPID_SETTINGS_KEY,
+      value: { publicKey: generated.publicKey, privateKey: generated.privateKey },
+    })
+    .onConflictDoNothing({ target: appSettings.key });
+
+  const [row] = await db.select().from(appSettings).where(eq(appSettings.key, VAPID_SETTINGS_KEY)).limit(1);
+  const keys = parseVapidValue(row?.value);
+  if (!keys) throw new Error("ไม่พบคีย์ VAPID ในตาราง app_settings");
+  return { subject, ...keys };
 }
 
 export function createWebPushSender(vapid: VapidDetails, sendFn: typeof sendNotification = sendNotification): PushSender {
@@ -140,7 +140,7 @@ export async function sendPushToSubscription(
     const status =
       typeof (err as { statusCode?: unknown })?.statusCode === "number" ? (err as { statusCode: number }).statusCode : undefined;
     if (status === 404 || status === 410) {
-      db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id)).run();
+      await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
     } else {
       let hostname = "unknown";
       try {
@@ -190,7 +190,7 @@ const SEND_BATCH = 20;
 
 export async function runReminders(deps: Deps, sender: PushSender, now = new Date()): Promise<void> {
   const { db } = deps;
-  const rows = db.select().from(mealReminders).where(eq(mealReminders.enabled, true)).all();
+  const rows = await db.select().from(mealReminders).where(eq(mealReminders.enabled, true));
   const queue: { sub: PushSubscriptionRow; payload: PushPayload }[] = [];
   for (const row of rows) {
     const targetMinutes = parseTimeMinutes(row.time);
@@ -200,19 +200,18 @@ export async function runReminders(deps: Deps, sender: PushSender, now = new Dat
     if (local.minutes < targetMinutes || local.minutes >= targetMinutes + REMINDER_WINDOW_MINUTES) continue;
     if (row.lastSentDay === local.day) continue;
 
-    const logged = db
+    const [logged] = await db
       .select({ id: meals.id })
       .from(meals)
       .where(and(eq(meals.userId, row.userId), eq(meals.date, local.day), eq(meals.mealType, row.mealType)))
-      .limit(1)
-      .get();
+      .limit(1);
     if (logged) continue;
 
-    const subs = db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, row.userId)).all();
+    const subs = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, row.userId));
     if (subs.length === 0) continue;
 
-    // จองสิทธิ์ส่งของวันนี้ด้วย UPDATE แบบมีเงื่อนไขก่อนส่ง เพื่อกันการส่งซ้ำ
-    const claimed = db
+    // จองสิทธิ์ส่งของวันนี้ด้วย UPDATE แบบมีเงื่อนไขก่อนส่ง เพื่อกันการส่งซ้ำข้ามอินสแตนซ์
+    const claimed = await db
       .update(mealReminders)
       .set({ lastSentDay: local.day })
       .where(
@@ -223,8 +222,8 @@ export async function runReminders(deps: Deps, sender: PushSender, now = new Dat
           or(isNull(mealReminders.lastSentDay), ne(mealReminders.lastSentDay, local.day)),
         ),
       )
-      .run();
-    if (claimed.changes === 0) continue;
+      .returning({ userId: mealReminders.userId });
+    if (claimed.length === 0) continue;
 
     const payload = mealReminderPayload(row.mealType);
     for (const sub of subs) queue.push({ sub, payload });

@@ -1,10 +1,10 @@
 // สรุปสถิติการแก้ผลสแกน AI แบบภาพรวม: npm run scan-stats -- --days 30
-// อ่านฐานข้อมูลแบบ readonly และไม่แสดงอีเมลหรือรหัสผู้ใช้
-import Database from "better-sqlite3";
+// ไม่แสดงอีเมลหรือรหัสผู้ใช้
 import { gte } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/better-sqlite3";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { loadConfig } from "../src/server/config";
+import { closeDb, openPglite, openPostgres, type Db } from "../src/server/db/client";
 import * as schema from "../src/server/db/schema";
 import { summarizeScans } from "../src/shared/scan-stats";
 
@@ -39,24 +39,27 @@ function parseDays(argv: string[]): number {
 }
 
 const days = parseDays(process.argv.slice(2));
-const dataDir = process.env.DATA_DIR || "./data";
-const dbFile = path.join(dataDir, "jodcal.db");
+const config = loadConfig();
 
-if (!existsSync(dbFile)) {
-  console.error(`ไม่พบฐานข้อมูลที่ ${dbFile}`);
-  process.exit(1);
+let db: Db;
+if (config.databaseUrl) {
+  db = openPostgres(config.databaseUrl);
+} else {
+  const pgDir = path.join(config.dataDir, "pg");
+  if (!existsSync(pgDir)) {
+    console.error(`ไม่พบฐานข้อมูลที่ ${pgDir}`);
+    process.exit(1);
+  }
+  db = await openPglite(pgDir);
 }
 
 const since = Date.now() - days * 24 * 60 * 60_000;
-const sqlite = new Database(dbFile, { readonly: true, fileMustExist: true });
-
 let summary;
 try {
-  const db = drizzle(sqlite, { schema });
-  const rows = db.select().from(schema.aiScans).where(gte(schema.aiScans.createdAt, since)).all();
+  const rows = await db.select().from(schema.aiScans).where(gte(schema.aiScans.createdAt, since));
   summary = summarizeScans(rows);
 } finally {
-  sqlite.close();
+  await closeDb(db);
 }
 
 const pct = (part: number, total: number) => (total > 0 ? ` (${((part / total) * 100).toFixed(1)}%)` : "");

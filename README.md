@@ -13,7 +13,7 @@
 - บันทึกด่วนด้วยชื่อกับ kcal, กดซ้ำจากรายการกินบ่อย, คัดลอกมื้อจากวันอื่น, "อาหารของฉัน" และใส่ส่วนประกอบจากฐานข้อมูลอาหาร 100 รายการ
 - บันทึกออกกำลังกาย (11 กิจกรรม คิดจาก MET หรือกรอก kcal เอง) และน้ำหนัก พร้อมกราฟความคืบหน้าและสรุป 7 วัน
 - ระบบบัญชี: session หมดอายุเมื่อไม่ใช้ 30 วัน, จำกัดการลองรหัส, กัน CSRF, ข้อมูลผูกกับผู้ใช้ (แก้ของคนอื่นได้ 404)
-- พร้อม deploy: Docker + Caddy (HTTPS) และสคริปต์สำรอง/กู้คืนข้อมูล
+- Deploy บน Vercel + Supabase พร้อมรหัสเชิญสำหรับสมัคร และสคริปต์สำรอง/กู้คืนข้อมูล
 
 ## Tech stack
 
@@ -21,9 +21,10 @@
 |---|---|
 | Frontend | React, Vite, TypeScript (PWA manifest) |
 | Backend | Hono (Node.js), Zod (ตรวจข้อมูล ใช้ร่วมกับหน้าเว็บ) |
-| ฐานข้อมูล | SQLite (better-sqlite3) + Drizzle ORM และ migration |
+| ฐานข้อมูล | Postgres (Supabase) + Drizzle ORM และ migration ในเครื่องใช้ PGlite |
+| รูปอาหาร | Supabase Storage (private) ในเครื่องเก็บเป็นไฟล์ |
 | Test / CI | Vitest, GitHub Actions (typecheck, test, build) |
-| Deploy | Docker, Docker Compose, Caddy |
+| Deploy | Vercel, Supabase |
 
 ## เริ่มใช้งาน
 
@@ -32,15 +33,15 @@ npm install
 npm run dev
 ```
 
-เปิด http://localhost:5173 (หน้าเว็บ) โดย API รันที่พอร์ต 3001 และฐานข้อมูล SQLite ถูกสร้างเองใน `data/`
+เปิด http://localhost:5173 (หน้าเว็บ) โดย API รันที่พอร์ต 3001 และฐานข้อมูลถูกสร้างเองใน `data/pg` ไม่ต้องติดตั้ง Postgres
 
 | คำสั่ง | ทำอะไร |
 |---|---|
 | `npm run dev` | รัน API และหน้าเว็บพร้อมกัน |
-| `npm test` | รันชุดทดสอบ |
+| `npm test` | รันชุดทดสอบด้วย PGlite (ตั้ง `TEST_DATABASE_URL` เพื่อรันกับ Postgres จริง) |
 | `npm run typecheck` | ตรวจ type |
 | `npm run build` แล้ว `npm start` | build หน้าเว็บ แล้วให้ API เสิร์ฟจาก `dist/` |
-| `npm run backup` | สำรองฐานข้อมูลและรูปอาหาร (ดู [DEPLOY.md](DEPLOY.md)) |
+| `npm run backup` | สำรองฐานข้อมูลและรูปอาหารจาก Supabase (ดู [DEPLOY.md](DEPLOY.md)) |
 | `npm run scan-stats -- --days 30` | สรุปว่าผู้ใช้แก้ผลสแกน AI มากแค่ไหน |
 | `npm run db:generate` | สร้างไฟล์ migration หลังแก้ `src/server/db/schema.ts` |
 | `node scripts/make-icons.mjs` | สร้างไอคอน PNG ใน `public/` ใหม่ หลังแก้ `public/icon.svg` |
@@ -49,7 +50,7 @@ npm run dev
 
 ## ใช้งานจริง
 
-วิธี deploy ด้วย Docker, การตั้ง HTTPS, การสำรองและกู้คืนข้อมูล อยู่ใน [DEPLOY.md](DEPLOY.md)
+วิธี deploy ด้วย Vercel + Supabase, การสำรองและกู้คืนข้อมูล อยู่ใน [DEPLOY.md](DEPLOY.md)
 
 สถานะของโปรเจกต์ สิ่งที่ยังไม่ได้ตรวจ และงานถัดไป อยู่ใน [docs/PROGRESS.md](docs/PROGRESS.md)
 
@@ -59,12 +60,12 @@ JodCal มี manifest และไอคอนสำหรับ "เพิ่�
 
 ## CI
 
-`.github/workflows/ci.yml` รันตรวจ type ทดสอบ และ build ทุกครั้งที่ push เข้า `main` หรือเปิด PR
+`.github/workflows/ci.yml` รันตรวจ type ทดสอบ (ทั้ง PGlite และ Postgres จริง) และ build ทุกครั้งที่ push เข้า `main` หรือเปิด PR
 
 ## โครงสร้าง
 
 - `src/shared/` — กฎตรวจข้อมูล (zod) และสูตรคำนวณชุดเดียว ใช้ร่วมกันทั้งหน้าเว็บและ API
-- `src/server/` — API (Hono) และฐานข้อมูล (Drizzle + SQLite)
+- `src/server/` — API (Hono) และฐานข้อมูล (Drizzle + Postgres) `index.ts` ใช้ในเครื่อง `vercel.ts` ใช้บน Vercel
 - `src/client/` — หน้าเว็บ (React + Vite)
 - `tests/` — ทดสอบสูตรคำนวณและ API
 

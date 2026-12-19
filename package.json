@@ -11,8 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "backup": "tsx scripts/backup.ts",
-    "scan-stats": "tsx scripts/scan-stats.ts"
+    "scan-stats": "tsx scripts/scan-stats.ts",
+    "backup": "tsx scripts/backup.ts"
   },
   "repository": {
     "type": "git",
@@ -28,11 +28,12 @@
   "homepage": "https://github.com/Chayakorn05/JodCal#readme",
   "dependencies": {
     "@hono/node-server": "^2.1.8",
+    "@supabase/supabase-js": "^2.120.1",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
-    "better-sqlite3": "^13.1.1",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.18",
+    "postgres": "^4.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
@@ -40,7 +41,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -48,6 +49,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.0"

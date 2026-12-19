@@ -1,14 +1,16 @@
 import { eq } from "drizzle-orm";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeBarcode, parseOffProduct } from "../src/shared/barcode";
 import { addDays, localToday } from "../src/shared/dates";
 import { createApi } from "../src/server/app";
 import { loadConfig, type Config } from "../src/server/config";
-import { openDb, type Db } from "../src/server/db/client";
+import type { Db } from "../src/server/db/client";
 import { barcodeProducts, rateLimitHits } from "../src/server/db/schema";
+import { LocalImageStore } from "../src/server/images";
+import { closeDb, createTestDb, resetTestDb } from "./db-helper";
 
 const ORIGIN = "http://localhost";
 const today = localToday();
@@ -18,10 +20,26 @@ const CODE_EAN8 = "73513537";
 const CODE_UPCA = "036000291452";
 const CODE_GTIN14 = "10012345678902";
 
-function setup(overrides: Partial<Config> = {}, db: Db = openDb(":memory:")) {
+let testDb: Db;
+const tempDirs: string[] = [];
+
+beforeAll(async () => {
+  testDb = await createTestDb();
+});
+
+beforeEach(async () => {
+  await resetTestDb(testDb);
+});
+
+afterAll(async () => {
+  await closeDb(testDb);
+});
+
+function setup(overrides: Partial<Config> = {}, db: Db = testDb) {
   const dataDir = mkdtempSync(path.join(tmpdir(), "jodcal-barcode-"));
+  tempDirs.push(dataDir);
   const config = { ...loadConfig({}), dataDir, ...overrides };
-  const api = createApi({ db, config });
+  const api = createApi({ db, config, images: new LocalImageStore(dataDir) });
 
   const client = () => {
     let cookie = "";
@@ -54,6 +72,9 @@ const offFound = (product: Record<string, unknown>) =>
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  while (tempDirs.length) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
 });
 
 describe("normalizeBarcode", () => {
@@ -273,7 +294,7 @@ describe("GET /api/foods/barcode/:code", () => {
     const err503 = await call("GET", `/foods/barcode/${CODE_EAN13_ALT}`);
     expect(err503.status).toBe(502);
     expect(err503.json.error.code).toBe("barcode-unavailable");
-    expect(db.select().from(barcodeProducts).where(eq(barcodeProducts.code, CODE_EAN13_ALT)).get()).toBeUndefined();
+    expect((await db.select().from(barcodeProducts).where(eq(barcodeProducts.code, CODE_EAN13_ALT)))[0]).toBeUndefined();
 
     // 2) ลองใหม่ได้ (เพราะไม่ได้ cache ว่าไม่พบ) แล้วเจอข้อมูล
     fetchMock.mockResolvedValueOnce(
@@ -404,7 +425,7 @@ describe("GET /api/foods/barcode/:code", () => {
     const after404 = await call("GET", `/foods/barcode/${CODE_EAN13}`);
     expect(after404.status).toBe(200);
     expect(after404.json).toMatchObject({ found: true, product: { name: "โยเกิร์ต", per100g: { kcal: 80 } } });
-    const dbRow = db.select().from(barcodeProducts).where(eq(barcodeProducts.code, CODE_EAN13)).get()!;
+    const dbRow = (await db.select().from(barcodeProducts).where(eq(barcodeProducts.code, CODE_EAN13)))[0]!;
     expect(dbRow.found).toBe(true);
     expect(dbRow.kcal).toBe(80);
   });
@@ -547,11 +568,11 @@ describe("มื้ออาหารและบัญชีผู้ใช้�
     fetchMock.mockResolvedValueOnce(offFound({ product_name: "ของคนอื่น", nutriments: { "energy-kcal_100g": 50 } }));
     expect((await other("GET", `/foods/barcode/${CODE_GTIN14}`)).status).toBe(200);
 
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${ownerId}`)).all().length).toBeGreaterThan(0);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${otherId}`)).all()).toHaveLength(1);
+    expect((await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${ownerId}`))).length).toBeGreaterThan(0);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${otherId}`))).toHaveLength(1);
 
     expect((await owner("POST", "/account/delete", { currentPassword: "password123" })).status).toBe(200);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${ownerId}`)).all()).toHaveLength(0);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${otherId}`)).all()).toHaveLength(1);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${ownerId}`))).toHaveLength(0);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `barcode:${otherId}`))).toHaveLength(1);
   });
 });
