@@ -106,6 +106,24 @@ describe("บัญชีและ session", () => {
     expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "new-password-1" })).status).toBe(200);
   });
 
+  it("รหัสเชิญ: สมัครได้เฉพาะคนที่มีรหัส ไม่บอกว่าอีเมลไหนมีบัญชี และไม่กระทบการล็อกอิน", async () => {
+    const { client } = setup({ signupCode: "family-2026" });
+    const reg = (email: string, inviteCode?: string) =>
+      client()("POST", "/auth/register", { email, password: "password123", name: "เอ", inviteCode });
+    expect((await client()("GET", "/auth/config")).json).toEqual({ inviteRequired: true });
+
+    expect((await reg("a@example.com")).json.error.code).toBe("bad-invite-code");
+    expect((await reg("a@example.com", "family-2025")).status).toBe(403);
+    expect((await reg("a@example.com", " family-2026 ")).status).toBe(201);
+    // อีเมลที่มีบัญชีแล้ว: ไม่มีรหัสต้องได้คำตอบเดียวกับอีเมลใหม่
+    expect((await reg("a@example.com", "wrong-code")).json.error.code).toBe("bad-invite-code");
+    expect((await reg("a@example.com", "family-2026")).status).toBe(409);
+    expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "password123" })).status).toBe(200);
+
+    expect((await setup().client()("GET", "/auth/config")).json).toEqual({ inviteRequired: false });
+    expect(() => loadConfig({ SIGNUP_CODE: "short" })).toThrow("SIGNUP_CODE");
+  });
+
   it("หลัง proxy: จำกัดการล็อกอินตาม IP ผู้ใช้ ไม่ใช่ IP ของ proxy", async () => {
     const { client } = setup({ trustProxy: true, loginLimit: { max: 2, windowMs: 60_000 } });
     const call = client();

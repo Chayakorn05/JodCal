@@ -23,6 +23,8 @@ const deps = { db, config, pushSender };
 
 if (config.production && !config.appOrigin)
   console.warn("[config] APP_ORIGIN ไม่ได้ตั้ง: ตัวกัน CSRF จะเทียบ Origin กับ Host แทน ควรตั้งเป็นที่อยู่จริงของเว็บ เช่น https://jodcal.example.com");
+if (config.production && !config.signupCode)
+  console.warn("[config] SIGNUP_CODE ไม่ได้ตั้ง: ใครที่เข้าเว็บได้ก็สมัครและใช้โควตา AI ได้ ถ้าใช้กันเองควรตั้งรหัสเชิญ");
 
 const app = new Hono();
 app.use("*", securityHeaders);

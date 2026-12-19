@@ -20,7 +20,14 @@ export const registerSchema = z.object({
   email: emailSchema,
   password: z.string().min(8, "รหัสผ่านต้องยาว 8–128 ตัว").max(128, "รหัสผ่านต้องยาว 8–128 ตัว"),
   name: nameSchema,
+  /** ต้องใส่เมื่อผู้ดูแลตั้ง SIGNUP_CODE ไว้ */
+  inviteCode: z.string().trim().max(200).optional(),
 });
+
+/** ข้อมูลที่หน้าเข้าสู่ระบบต้องรู้ก่อนล็อกอิน */
+export interface AuthConfigDto {
+  inviteRequired: boolean;
+}
 export const loginSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) });
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(128),

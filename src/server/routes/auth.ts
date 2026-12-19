@@ -6,7 +6,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { bmi } from "../../shared/calc";
-import { changePasswordSchema, deleteAccountSchema, loginSchema, registerSchema, type Me } from "../../shared/schemas";
+import { changePasswordSchema, deleteAccountSchema, loginSchema, registerSchema, type AuthConfigDto, type Me } from "../../shared/schemas";
 import type { Db } from "../db/client";
 import { rateLimitHits, sessions, users, weightLogs, type UserRow } from "../db/schema";
 import { clientIp, createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
@@ -95,9 +95,18 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
       throw new HttpError(429, "too-many-attempts", "ลองหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่");
   };
 
+  // เทียบ hash ที่ยาวเท่ากันเสมอ เวลาตอบจึงไม่บอกใบ้ว่ารหัสถูกไปกี่ตัว
+  const sha256 = (s: string) => createHash("sha256").update(s).digest();
+  const inviteOk = (code: string | undefined) =>
+    config.signupCode == null || timingSafeEqual(sha256(code ?? ""), sha256(config.signupCode));
+
+  api.get("/auth/config", (c) => c.json({ inviteRequired: config.signupCode != null } satisfies AuthConfigDto));
+
   api.post("/auth/register", async (c) => {
     const input = await parseBody(c, registerSchema);
     throttle(c, input.email);
+    // ตรวจก่อนเช็กอีเมล คนที่ไม่มีรหัสจะได้รู้ไม่ได้ว่าอีเมลไหนมีบัญชีแล้ว
+    if (!inviteOk(input.inviteCode)) throw new HttpError(403, "bad-invite-code", "รหัสเชิญไม่ถูกต้อง กรุณาขอจากผู้ดูแล");
     if (db.select({ id: users.id }).from(users).where(eq(users.email, input.email)).get())
       throw new HttpError(409, "email-taken", "อีเมลนี้ถูกใช้แล้ว");
     const user = db

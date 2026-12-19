@@ -15,6 +15,8 @@ export interface Config {
   /** อยู่หลัง reverse proxy หนึ่งชั้น: อ่าน IP ผู้ใช้จาก X-Forwarded-For แทน IP ของ proxy */
   trustProxy: boolean;
   timeZone: string;
+  /** รหัสเชิญสำหรับสมัคร null = ใครก็สมัครได้ */
+  signupCode: string | null;
   sessionTtlMs: number;
   loginLimit: { max: number; windowMs: number };
   aiBurstLimit: { max: number; windowMs: number };
@@ -42,6 +44,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
           timeoutMs: clamp(Number(env.AI_TIMEOUT_MS) || 45_000, 1_000, 60_000),
         }
       : null;
+  const signupCode = env.SIGNUP_CODE?.trim() || null;
+  // รหัสสั้นเดาได้ง่าย ให้หยุดตั้งแต่เริ่มดีกว่าเข้าใจผิดว่าปลอดภัย
+  if (signupCode && signupCode.length < 8) throw new Error("SIGNUP_CODE ต้องยาวอย่างน้อย 8 ตัว");
   return {
     port: Number(env.API_PORT) || 3001,
     dataDir: env.DATA_DIR || "./data",
@@ -50,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     secureCookies: production,
     trustProxy: env.TRUST_PROXY === "1" || env.TRUST_PROXY === "true",
     timeZone: env.APP_TIMEZONE || "Asia/Bangkok",
+    signupCode,
     sessionTtlMs: 30 * 24 * 60 * 60_000,
     loginLimit: { max: 20, windowMs: 15 * 60_000 },
     aiBurstLimit: { max: 10, windowMs: 15 * 60_000 },
