@@ -8,7 +8,7 @@ import { addDays, dateInZone, localToday } from "../src/shared/dates";
 import { createApi } from "../src/server/app";
 import { loadConfig, type Config } from "../src/server/config";
 import { openDb, type Db } from "../src/server/db/client";
-import { FOOD_SEED } from "../src/server/db/foods-seed";
+import { FOOD_SEED, seedSourceNote, USDA_FDC_IDS } from "../src/server/db/foods-seed";
 import { aiScans, mealIngredients, meals, rateLimitHits } from "../src/server/db/schema";
 import { createLimiter, securityHeaders } from "../src/server/http";
 
@@ -402,6 +402,10 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect(FOOD_SEED).toHaveLength(100);
     expect(FOOD_SEED[0][0]).toBe("ข้าวสวย");
     expect(FOOD_SEED[27][0]).toBe("มันฝรั่งต้ม");
+    // ป้ายแหล่งที่มาต้องไม่อ้าง USDA กับรายการที่ยังไม่ได้ตรวจ
+    expect(new Set(USDA_FDC_IDS).size).toBe(28);
+    expect(seedSourceNote(27)).toContain("170438");
+    expect(seedSourceNote(28)).toContain("ยังไม่ได้ตรวจทาน");
 
     const names = new Set<string>();
     const aliases = new Set<string>();
