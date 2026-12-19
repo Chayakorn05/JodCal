@@ -1,13 +1,25 @@
-import { useState, type FormEvent } from "react";
-import { loginSchema, registerSchema, type Me } from "../../shared/schemas";
+import { useEffect, useState, type FormEvent } from "react";
+import { loginSchema, registerSchema, type AuthConfigDto, type Me } from "../../shared/schemas";
 import { api } from "../api";
 import { Field, Notice, useAction } from "../ui";
 
 export function Auth({ onDone }: { onDone: (me: Me) => void }) {
   const [mode, setMode] = useState<"login" | "register">("login");
-  const [form, setForm] = useState({ email: "", password: "", name: "" });
+  const [form, setForm] = useState({ email: "", password: "", name: "", inviteCode: "" });
+  const [inviteRequired, setInviteRequired] = useState(false);
   const { busy, error, setError, run } = useAction();
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
+
+  useEffect(() => {
+    let live = true;
+    api<AuthConfigDto>("GET", "/auth/config").then(
+      (r) => live && setInviteRequired(r.inviteRequired),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -40,6 +52,11 @@ export function Auth({ onDone }: { onDone: (me: Me) => void }) {
             required
           />
         </Field>
+        {mode === "register" && inviteRequired && (
+          <Field label="รหัสเชิญ (ขอจากผู้ดูแล)">
+            <input value={form.inviteCode} onChange={set("inviteCode")} maxLength={200} autoComplete="off" autoCapitalize="none" spellCheck={false} required />
+          </Field>
+        )}
         <Notice>{error}</Notice>
         <button className="primary" disabled={busy}>
           {mode === "login" ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}

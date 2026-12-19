@@ -71,11 +71,12 @@ async function readJsonLimited(res: Response, maxBytes: number): Promise<unknown
 
 export function registerBarcodeRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   const allow = createLimiter(db, "barcode", config.barcodeLimit);
-  // รวมคำขอค้นหา code เดียวกันที่เข้ามาพร้อมกันให้เรียก Open Food Facts เพียงครั้งเดียว
-  const inFlight = new Map<string, Promise<BarcodeLookupResult>>();
+  // รวมคำขอค้นหา code เดียวกันที่เข้ามาพร้อมกันในโปรเซสให้เรียก Open Food Facts เพียงครั้งเดียว
+  const inFlight = new Map<string, Promise<BarcodeLookupResult | "initiator-rate-limited">>();
 
-  const upsertRow = (values: typeof barcodeProducts.$inferInsert) => {
-    db.insert(barcodeProducts)
+  const upsertRow = async (values: typeof barcodeProducts.$inferInsert) => {
+    await db
+      .insert(barcodeProducts)
       .values(values)
       .onConflictDoUpdate({
         target: barcodeProducts.code,
@@ -93,15 +94,14 @@ export function registerBarcodeRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
           isLiquid: sql`excluded.is_liquid`,
           fetchedAt: sql`excluded.fetched_at`,
         },
-      })
-      .run();
+      });
   };
 
   const fetchFromOff = async (code: string, cached: BarcodeProductRow | undefined): Promise<BarcodeLookupResult> => {
     const staleFound = cached?.found ? toDto(cached) : null;
     /** ใช้ข้อมูลเดิมต่อ และเลื่อนเวลาเพื่อไม่ต้องถาม Open Food Facts ใหม่ทุกครั้ง */
-    const keepCached = (dto: BarcodeLookupResult) => {
-      db.update(barcodeProducts).set({ fetchedAt: Date.now() }).where(eq(barcodeProducts.code, code)).run();
+    const keepCached = async (dto: BarcodeLookupResult) => {
+      await db.update(barcodeProducts).set({ fetchedAt: Date.now() }).where(eq(barcodeProducts.code, code));
       return dto;
     };
     try {
@@ -125,15 +125,14 @@ export function registerBarcodeRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       if (notFoundInOff) {
         // ห้ามแก้แถวที่พบแล้วให้กลายเป็นไม่พบ หากยังมีมื้ออาหารอ้างอิงอยู่
         if (staleFound) {
-          const used = db
+          const [used] = await db
             .select({ id: mealIngredients.id })
             .from(mealIngredients)
             .where(and(eq(mealIngredients.source, "barcode"), eq(mealIngredients.foodId, code)))
-            .limit(1)
-            .get();
-          if (used) return keepCached(staleFound);
+            .limit(1);
+          if (used) return await keepCached(staleFound);
         }
-        upsertRow({
+        await upsertRow({
           code,
           found: false,
           name: null,
@@ -154,9 +153,9 @@ export function registerBarcodeRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       const parsed = parseOffProduct(json);
       if (!parsed) throw new Error("off-bad-payload");
       // ต้นทางเคยมี kcal แต่ตอนนี้หายไป: ใช้ของเดิม ไม่อย่างนั้นมื้อเก่าที่ใช้สินค้านี้จะแก้ไขไม่ได้
-      if (staleFound && cached?.kcal != null && parsed.per100g.kcal == null) return keepCached(staleFound);
+      if (staleFound && cached?.kcal != null && parsed.per100g.kcal == null) return await keepCached(staleFound);
 
-      upsertRow({
+      await upsertRow({
         code,
         found: true,
         name: parsed.name,
@@ -182,23 +181,33 @@ export function registerBarcodeRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     const code = normalizeBarcode(c.req.param("code"));
     if (!code) throw new HttpError(400, "bad-barcode", "รหัสบาร์โค้ดไม่ถูกต้อง (รองรับ EAN-8, UPC-A, EAN-13, GTIN-14)");
 
-    const cached = db.select().from(barcodeProducts).where(eq(barcodeProducts.code, code)).get();
+    const [cached] = await db.select().from(barcodeProducts).where(eq(barcodeProducts.code, code)).limit(1);
     if (cached) {
       const ttl = cached.found ? FOUND_TTL_MS : NOT_FOUND_TTL_MS;
       if (Date.now() - cached.fetchedAt < ttl) return c.json(toDto(cached));
     }
 
-    const existing = inFlight.get(code);
-    if (existing) return c.json(await existing);
+    while (true) {
+      const existing = inFlight.get(code);
+      if (existing) {
+        const res = await existing;
+        if (res !== "initiator-rate-limited") return c.json(res);
+        continue;
+      }
 
-    if (!allow(c.get("user").id)) {
-      throw new HttpError(429, "barcode-rate-limit", "ค้นหาบาร์โค้ดถี่เกินไป กรุณารอสักครู่แล้วลองใหม่");
+      const task = (async (): Promise<BarcodeLookupResult | "initiator-rate-limited"> => {
+        if (!(await allow(c.get("user").id))) return "initiator-rate-limited";
+        return fetchFromOff(code, cached);
+      })().finally(() => {
+        if (inFlight.get(code) === task) inFlight.delete(code);
+      });
+      inFlight.set(code, task);
+
+      const res = await task;
+      if (res === "initiator-rate-limited") {
+        throw new HttpError(429, "barcode-rate-limit", "ค้นหาบาร์โค้ดถี่เกินไป กรุณารอสักครู่แล้วลองใหม่");
+      }
+      return c.json(res);
     }
-
-    const task = fetchFromOff(code, cached).finally(() => {
-      if (inFlight.get(code) === task) inFlight.delete(code);
-    });
-    inFlight.set(code, task);
-    return c.json(await task);
   });
 }

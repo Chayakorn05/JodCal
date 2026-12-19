@@ -1,15 +1,18 @@
 import { eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateVAPIDKeys, type sendNotification } from "web-push";
 import { createApi } from "../src/server/app";
 import { loadConfig, type Config } from "../src/server/config";
-import { openDb, type Db } from "../src/server/db/client";
-import { mealReminders, pushSubscriptions, rateLimitHits } from "../src/server/db/schema";
+import { cleanPostgresUrl, type Db } from "../src/server/db/client";
+import { appSettings, mealReminders, pushSubscriptions, rateLimitHits } from "../src/server/db/schema";
+import { LocalImageStore } from "../src/server/images";
 import { createWebPushSender, loadVapidDetails, runReminders, type PushPayload, type PushSender, type PushSubscriptionData } from "../src/server/push";
+import { CRON_SECRET_KEY, ensureCronSecret } from "../src/server/routes/cron";
+import { closeDb, createTestDb, resetTestDb } from "./db-helper";
 
 const ORIGIN = "http://localhost";
 
@@ -22,14 +25,28 @@ const makeSub = (endpoint = "https://fcm.googleapis.com/fcm/send/sub-1") => ({
   },
 });
 
+let testDb: Db;
 const tempDirs: string[] = [];
+
+beforeAll(async () => {
+  testDb = await createTestDb();
+});
+
+beforeEach(async () => {
+  await resetTestDb(testDb);
+});
+
+afterAll(async () => {
+  await closeDb(testDb);
+});
+
 function makeTempDir() {
   const dir = mkdtempSync(path.join(tmpdir(), "jodcal-push-"));
   tempDirs.push(dir);
   return dir;
 }
 
-function setup(overrides: Partial<Config> = {}, pushSender?: PushSender, db: Db = openDb(":memory:")) {
+function setup(overrides: Partial<Config> = {}, pushSender?: PushSender, db: Db = testDb) {
   const dataDir = overrides.dataDir ?? makeTempDir();
   const config = { ...loadConfig({}), dataDir, ...overrides };
   const sent: { sub: PushSubscriptionData; payload: PushPayload }[] = [];
@@ -38,7 +55,8 @@ function setup(overrides: Partial<Config> = {}, pushSender?: PushSender, db: Db 
       sent.push({ sub, payload });
     },
   };
-  const api = createApi({ db, config, pushSender: sender });
+  const images = new LocalImageStore(dataDir);
+  const api = createApi({ db, config, images, pushSender: sender });
 
   const client = () => {
     let cookie = "";
@@ -62,7 +80,7 @@ function setup(overrides: Partial<Config> = {}, pushSender?: PushSender, db: Db 
     return call;
   };
 
-  return { client, signUp, dataDir, api, db, config, sender, sent };
+  return { client, signUp, dataDir, api, db, config, images, sender, sent };
 }
 
 afterEach(() => {
@@ -74,27 +92,38 @@ afterEach(() => {
 });
 
 describe("VAPID keys และการตั้งค่า", () => {
-  it("สร้าง vapid.json ครั้งแรกและอ่านของเดิมในรอบถัดไป ไม่ log privateKey", () => {
+  it("สร้างคีย์ใน app_settings ครั้งแรกและอ่านของเดิมในรอบถัดไป ไม่ log privateKey", async () => {
     const dataDir = makeTempDir();
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const config = { ...loadConfig({}), dataDir };
 
-    const first = loadVapidDetails(config);
-    const vapidFile = path.join(dataDir, "vapid.json");
-    expect(existsSync(vapidFile)).toBe(true);
-    const stored = JSON.parse(readFileSync(vapidFile, "utf8"));
+    const first = await loadVapidDetails(testDb, config);
+    const rows = await testDb.select().from(appSettings).where(eq(appSettings.key, "vapid_keys"));
+    expect(rows).toHaveLength(1);
+    const stored = rows[0].value as { publicKey: string; privateKey: string };
     expect(stored.publicKey).toBe(first.publicKey);
     expect(stored.privateKey).toBe(first.privateKey);
 
-    const second = loadVapidDetails(config);
+    const second = await loadVapidDetails(testDb, config);
     expect(second).toEqual(first);
 
     const loggedText = [...logSpy.mock.calls.flat(), ...warnSpy.mock.calls.flat()].join(" ");
     expect(loggedText).not.toContain(first.privateKey);
   });
 
-  it("ใช้ env VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY เมื่อตั้งครบทั้งคู่ และคำนวณ subject ถูกต้อง", () => {
+  it("สร้างคีย์ VAPID พร้อมกันหลายคำขอต้องได้คู่เดียวกันทั้งหมด", async () => {
+    const config = { ...loadConfig({}), dataDir: makeTempDir() };
+    const results = await Promise.all(Array.from({ length: 10 }, () => loadVapidDetails(testDb, config)));
+    for (const r of results) {
+      expect(r).toEqual(results[0]);
+    }
+    const rows = await testDb.select().from(appSettings).where(eq(appSettings.key, "vapid_keys"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].value).toEqual({ publicKey: results[0].publicKey, privateKey: results[0].privateKey });
+  });
+
+  it("ใช้ env VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY เมื่อตั้งครบทั้งคู่ และคำนวณ subject ถูกต้อง", async () => {
     const dataDir = makeTempDir();
     const keys = generateVAPIDKeys();
     const cfg = loadConfig({
@@ -103,20 +132,20 @@ describe("VAPID keys และการตั้งค่า", () => {
       VAPID_PRIVATE_KEY: keys.privateKey,
       APP_ORIGIN: "https://jodcal.example.com",
     });
-    const d1 = loadVapidDetails(cfg);
+    const d1 = await loadVapidDetails(testDb, cfg);
     expect(d1).toEqual({ subject: "https://jodcal.example.com", publicKey: keys.publicKey, privateKey: keys.privateKey });
-    expect(existsSync(path.join(dataDir, "vapid.json"))).toBe(false);
+    expect(await testDb.select().from(appSettings).where(eq(appSettings.key, "vapid_keys"))).toHaveLength(0);
 
-    // ถ้าตั้งไม่ครบทั้งคู่ต้องสร้าง vapid.json แทน และ http:// appOrigin ต้องตกกลับเป็น mailto:admin@example.com
+    // ถ้าตั้งไม่ครบทั้งคู่ต้องสร้างและเก็บใน app_settings แทน และ http:// appOrigin ต้องตกกลับเป็น mailto:admin@example.com
     const partial = loadConfig({
       DATA_DIR: dataDir,
       VAPID_PUBLIC_KEY: keys.publicKey,
       APP_ORIGIN: "http://localhost:5173",
     });
-    const d2 = loadVapidDetails(partial);
+    const d2 = await loadVapidDetails(testDb, partial);
     expect(d2.subject).toBe("mailto:admin@example.com");
     expect(d2.publicKey).not.toBe(keys.publicKey);
-    expect(existsSync(path.join(dataDir, "vapid.json"))).toBe(true);
+    expect(await testDb.select().from(appSettings).where(eq(appSettings.key, "vapid_keys"))).toHaveLength(1);
 
     // VAPID_SUBJECT มีความสำคัญสูงสุด
     const withSubject = loadConfig({
@@ -126,7 +155,7 @@ describe("VAPID keys และการตั้งค่า", () => {
       VAPID_SUBJECT: "mailto:ops@jodcal.example",
       APP_ORIGIN: "https://jodcal.example.com",
     });
-    expect(loadVapidDetails(withSubject).subject).toBe("mailto:ops@jodcal.example");
+    expect((await loadVapidDetails(testDb, withSubject)).subject).toBe("mailto:ops@jodcal.example");
   });
 
   it("createApi ไม่เริ่ม timer และ createWebPushSender ส่งด้วย TTL 1800 และ timeout 10 วินาที", async () => {
@@ -134,7 +163,7 @@ describe("VAPID keys และการตั้งค่า", () => {
     const { config } = setup();
     expect(intervalSpy).not.toHaveBeenCalled();
 
-    const vapid = loadVapidDetails(config);
+    const vapid = await loadVapidDetails(testDb, config);
     const sendSpy = vi.fn<typeof sendNotification>().mockResolvedValueOnce({ statusCode: 201, body: "", headers: {} });
     const sender = createWebPushSender(vapid, sendSpy);
     const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", p256dh: b64(65), auth: b64(16) };
@@ -227,18 +256,18 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
 
     // A พยายาม unsubscribe ของ B ไม่ได้ แต่ตอนนี้ยังเป็นของ A -> ทดสอบย้ายเจ้าของไป B ก่อน
     expect((await userB("POST", "/push/subscribe", makeSub(sharedEndpoint))).status).toBe(200);
-    const rowsAfterTransfer = db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sharedEndpoint)).all();
+    const rowsAfterTransfer = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sharedEndpoint));
     expect(rowsAfterTransfer).toHaveLength(1);
     const userBId = (await userB("GET", "/auth/me")).json.id;
     expect(rowsAfterTransfer[0].userId).toBe(userBId);
 
     // A ส่ง unsubscribe ของ sharedEndpoint ต้องไม่ลบของ B
     expect((await userA("POST", "/push/unsubscribe", { endpoint: sharedEndpoint })).status).toBe(200);
-    expect(db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sharedEndpoint)).all()).toHaveLength(1);
+    expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sharedEndpoint))).toHaveLength(1);
 
     // B ลบของตัวเองได้
     expect((await userB("POST", "/push/unsubscribe", { endpoint: sharedEndpoint })).status).toBe(200);
-    expect(db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sharedEndpoint)).all()).toHaveLength(0);
+    expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.endpoint, sharedEndpoint))).toHaveLength(0);
 
     // จำกัด 10 ต่อผู้ใช้: เพิ่ม 11 เครื่องต้องลบอันเก่าสุด (เครื่องแรก) ออก
     const nowSpy = vi.spyOn(Date, "now");
@@ -247,7 +276,7 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
       expect((await userA("POST", "/push/subscribe", makeSub(`https://fcm.googleapis.com/fcm/send/dev-${i}`))).status).toBe(200);
     }
     const userAId = (await userA("GET", "/auth/me")).json.id;
-    const subsA = db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userAId)).all();
+    const subsA = await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, userAId));
     expect(subsA).toHaveLength(10);
     expect(subsA.some((s) => s.endpoint.endsWith("/dev-1"))).toBe(false);
     expect(subsA.some((s) => s.endpoint.endsWith("/dev-11"))).toBe(true);
@@ -285,7 +314,7 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
     ).toBe(200);
 
     // จำลองว่าวันนี้ส่งมื้อเช้าและมื้อกลางวันแล้ว
-    db.update(mealReminders).set({ lastSentDay: "2026-12-19" }).where(eq(mealReminders.userId, me.id)).run();
+    await db.update(mealReminders).set({ lastSentDay: "2026-12-19" }).where(eq(mealReminders.userId, me.id));
 
     // บันทึกซ้ำโดยแก้เฉพาะมื้อเช้า (เปลี่ยนเวลา) แต่กลางวันคงเดิม -> กลางวันต้องยังคง lastSentDay เดิม
     await call("PUT", "/push/reminders", {
@@ -297,7 +326,7 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
       ],
     });
 
-    const rows = db.select().from(mealReminders).where(eq(mealReminders.userId, me.id)).all();
+    const rows = await db.select().from(mealReminders).where(eq(mealReminders.userId, me.id));
     const byType = new Map(rows.map((r) => [r.mealType, r]));
     expect(byType.get("breakfast")?.lastSentDay).toBeNull();
     expect(byType.get("lunch")?.lastSentDay).toBe("2026-12-19");
@@ -311,7 +340,7 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
         { mealType: "dinner", time: "18:00", enabled: false },
       ],
     });
-    const rows2 = db.select().from(mealReminders).where(eq(mealReminders.userId, me.id)).all();
+    const rows2 = await db.select().from(mealReminders).where(eq(mealReminders.userId, me.id));
     expect(rows2.find((r) => r.mealType === "lunch")?.lastSentDay).toBeNull();
   });
 
@@ -355,7 +384,7 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
     failMode = "gone";
     const r3 = await call("POST", "/push/test");
     expect(r3.status).toBe(200);
-    expect(db.select().from(pushSubscriptions).all()).toHaveLength(0);
+    expect(await db.select().from(pushSubscriptions)).toHaveLength(0);
 
     // ใช้ครบ 5 ครั้ง ครั้งที่ 6 ต้องติด 429
     failMode = "ok";
@@ -367,7 +396,7 @@ describe("การจัดการ subscription, สิทธิ์เจ้�
 
 describe("Scheduler runReminders", () => {
   it("ส่งเฉพาะในช่วง [time, time+10m), ไม่ส่งซ้ำ, ข้ามเมื่อบันทึกมื้อแล้ว, รองรับคนละ timezone และเที่ยงคืน h23", async () => {
-    const { signUp, db, config, sender, sent } = setup();
+    const { signUp, db, config, images, sender, sent } = setup();
     const bkkUser = await signUp("bkk@example.com");
     const nyUser = await signUp("ny@example.com");
 
@@ -392,7 +421,7 @@ describe("Scheduler runReminders", () => {
       ],
     });
 
-    const deps = { db, config, pushSender: sender };
+    const deps = { db, config, images, pushSender: sender };
 
     // 2026-12-19 06:59 BKK = 2026-12-18 23:59:00Z (NY: 18:59) -> นอกช่วงทั้งคู่
     await runReminders(deps, sender, new Date("2026-12-18T23:59:00Z"));
@@ -437,7 +466,7 @@ describe("Scheduler runReminders", () => {
   });
 
   it("ไม่มี subscription ไม่ต้องส่ง และ 410 ระหว่าง runReminders ลบ subscription", async () => {
-    const { signUp, db, config } = setup();
+    const { signUp, db, config, images } = setup();
     const noSubUser = await signUp("nosub@example.com");
     const goneUser = await signUp("gone@example.com");
 
@@ -467,13 +496,13 @@ describe("Scheduler runReminders", () => {
       },
     };
 
-    await runReminders({ db, config, pushSender: sender }, sender, new Date("2026-12-19T00:00:00Z"));
+    await runReminders({ db, config, images, pushSender: sender }, sender, new Date("2026-12-19T00:00:00Z"));
     expect(calls).toEqual(["https://fcm.googleapis.com/fcm/send/gone-sub"]);
-    expect(db.select().from(pushSubscriptions).all()).toHaveLength(0);
+    expect(await db.select().from(pushSubscriptions)).toHaveLength(0);
 
     // noSubUser ต้องไม่ถูกจอง lastSentDay
     const noSubMe = (await noSubUser("GET", "/auth/me")).json;
-    const row = db.select().from(mealReminders).where(eq(mealReminders.userId, noSubMe.id)).get();
+    const [row] = await db.select().from(mealReminders).where(eq(mealReminders.userId, noSubMe.id));
     expect(row?.lastSentDay).toBeNull();
   });
 });
@@ -525,13 +554,57 @@ describe("Export และลบบัญชี", () => {
     const del = await owner("POST", "/account/delete", { currentPassword: "password123" });
     expect(del.status).toBe(200);
 
-    expect(db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, ownerId)).all()).toHaveLength(0);
-    expect(db.select().from(mealReminders).where(eq(mealReminders.userId, ownerId)).all()).toHaveLength(0);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `push:${ownerId}`)).all()).toHaveLength(0);
+    expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, ownerId))).toHaveLength(0);
+    expect(await db.select().from(mealReminders).where(eq(mealReminders.userId, ownerId))).toHaveLength(0);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `push:${ownerId}`))).toHaveLength(0);
 
     // ข้อมูลของ other ยังอยู่ครบ
-    expect(db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, otherId)).all()).toHaveLength(1);
-    expect(db.select().from(mealReminders).where(eq(mealReminders.userId, otherId)).all()).toHaveLength(3);
-    expect(db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `push:${otherId}`)).all()).toHaveLength(1);
+    expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, otherId))).toHaveLength(1);
+    expect(await db.select().from(mealReminders).where(eq(mealReminders.userId, otherId))).toHaveLength(3);
+    expect(await db.select().from(rateLimitHits).where(eq(rateLimitHits.key, `push:${otherId}`))).toHaveLength(1);
+  });
+});
+
+describe("ตัวตั้งเวลาสำหรับ Vercel", () => {
+  it("POST /cron/reminders ต้องมีรหัสลับที่ถูก ไม่ต้องมี Origin และส่งแจ้งเตือนที่ถึงเวลาครั้งเดียว", async () => {
+    const { api, signUp, sent } = setup();
+    const cron = (auth?: string) => api.request("/cron/reminders", { method: "POST", headers: auth ? { Authorization: auth } : {} });
+    expect((await cron("Bearer x")).status).toBe(401); // ยังไม่ได้สร้างรหัสลับ ต้องไม่เปิดให้ใครเรียก
+
+    await ensureCronSecret(testDb);
+    const [first] = await testDb.select().from(appSettings).where(eq(appSettings.key, CRON_SECRET_KEY));
+    await ensureCronSecret(testDb);
+    const [again] = await testDb.select().from(appSettings).where(eq(appSettings.key, CRON_SECRET_KEY));
+    expect(again.value).toBe(first.value);
+    expect((await cron()).status).toBe(401);
+    expect((await cron("Bearer wrong")).status).toBe(401);
+
+    const call = await signUp("cron@example.com");
+    await call("POST", "/push/subscribe", makeSub());
+    const now = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+    const off = { enabled: false, time: "12:00" };
+    await call("PUT", "/push/reminders", {
+      timeZone: "Asia/Bangkok",
+      reminders: [{ mealType: "breakfast", ...off }, { mealType: "lunch", ...off }, { mealType: "dinner", enabled: true, time: now }],
+    });
+    // pg_cron อาจเรียกซ้อนกันได้
+    const results = await Promise.all([1, 2, 3].map(() => cron(`Bearer ${first.value as string}`)));
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("URL จาก Supabase: ตัดพารามิเตอร์เฉพาะทางที่ Postgres ไม่รู้จัก", () => {
+    expect(cleanPostgresUrl("postgres://u.ref:p%40ss@h.example.com:6543/postgres?sslmode=require&supa=base-pooler.x&pgbouncer=true")).toBe(
+      "postgres://u.ref:p%40ss@h.example.com:6543/postgres?sslmode=require",
+    );
+    expect(cleanPostgresUrl("postgresql://u:p@h.example.com:6543/postgres")).toBe("postgresql://u:p@h.example.com:6543/postgres?sslmode=require");
+    expect(cleanPostgresUrl("postgres://u:p@127.0.0.1:5432/postgres")).toBe("postgres://u:p@127.0.0.1:5432/postgres");
+  });
+
+  it("ค่าบน Vercel: ใช้โดเมน production เอง ส่วน preview เทียบกับ Host และเชื่อ IP จาก Vercel", () => {
+    const base = { VERCEL: "1", VERCEL_PROJECT_PRODUCTION_URL: "jodcal.vercel.app" };
+    expect(loadConfig({ ...base, VERCEL_ENV: "production" })).toMatchObject({ appOrigin: "https://jodcal.vercel.app", trustProxy: true, secureCookies: true });
+    expect(loadConfig({ ...base, VERCEL_ENV: "preview" }).appOrigin).toBeNull();
+    expect(loadConfig({ ...base, VERCEL_ENV: "production", APP_ORIGIN: "https://a.example/" }).appOrigin).toBe("https://a.example");
   });
 });

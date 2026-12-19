@@ -5,8 +5,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { createApi } from "./app";
 import { loadConfig } from "./config";
-import { openDb } from "./db/client";
+import { closeDb, migrateDb, openPglite, openPostgres, seedFoods, type Db } from "./db/client";
 import { securityHeaders } from "./http";
+import { LocalImageStore, SupabaseImageStore, type ImageStore } from "./images";
 import { createWebPushSender, loadVapidDetails, runReminders } from "./push";
 
 try {
@@ -16,13 +17,30 @@ try {
 }
 
 const config = loadConfig();
-mkdirSync(config.dataDir, { recursive: true });
-const db = openDb(path.join(config.dataDir, "jodcal.db"));
-const pushSender = createWebPushSender(loadVapidDetails(config));
-const deps = { db, config, pushSender };
+
+let db: Db;
+if (config.databaseUrl) {
+  db = openPostgres(config.databaseUrl);
+} else {
+  const pgDir = path.join(config.dataDir, "pg");
+  mkdirSync(pgDir, { recursive: true });
+  db = await openPglite(pgDir);
+  await migrateDb(db);
+  await seedFoods(db);
+}
+
+const images: ImageStore =
+  config.supabaseUrl && config.supabaseSecretKey
+    ? new SupabaseImageStore(config.supabaseUrl, config.supabaseSecretKey)
+    : new LocalImageStore(config.dataDir);
+
+const pushSender = createWebPushSender(await loadVapidDetails(db, config));
+const deps = { db, config, images, pushSender };
 
 if (config.production && !config.appOrigin)
   console.warn("[config] APP_ORIGIN ไม่ได้ตั้ง: ตัวกัน CSRF จะเทียบ Origin กับ Host แทน ควรตั้งเป็นที่อยู่จริงของเว็บ เช่น https://jodcal.example.com");
+if (config.production && !config.signupCode)
+  console.warn("[config] SIGNUP_CODE ไม่ได้ตั้ง: ใครที่เข้าเว็บได้ก็สมัครและใช้โควตา AI ได้ ถ้าใช้กันเองควรตั้งรหัสเชิญ");
 
 const app = new Hono();
 app.use("*", securityHeaders);
@@ -62,13 +80,12 @@ const reminderTimer = setInterval(() => {
 }, 30_000);
 reminderTimer.unref();
 
-// ปิดอย่างเรียบร้อยเมื่อ Docker หรือระบบสั่งหยุด: รับคำขอที่ค้างให้จบ แล้วปิดฐานข้อมูล
+// ปิดอย่างเรียบร้อยเมื่อระบบสั่งหยุด: รับคำขอที่ค้างให้จบ แล้วปิดฐานข้อมูล
 const shutdown = (signal: string) => {
   console.log(`[server] ได้รับ ${signal} กำลังปิด`);
   clearInterval(reminderTimer);
   server.close(() => {
-    db.$client.close();
-    process.exit(0);
+    void closeDb(db).finally(() => process.exit(0));
   });
   setTimeout(() => process.exit(1), 10_000).unref();
 };

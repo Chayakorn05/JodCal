@@ -1,8 +1,7 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import type { z } from "zod";
 import { scaleNutrients, sumNutrients, type Nutrients } from "../../shared/calc";
 import { LIMITS, type Unit } from "../../shared/constants";
 import { compareScan, isDishNameChanged } from "../../shared/scan-stats";
@@ -20,9 +19,20 @@ import {
   type ServingInfo,
   type UserFoodDto,
 } from "../../shared/schemas";
-import type { z } from "zod";
 import type { Db } from "../db/client";
-import { aiScans, barcodeProducts, foods, mealIngredients, meals, userFoods, type FoodRow, type IngredientRow, type MealRow, type UserFoodRow } from "../db/schema";
+import {
+  aiScans,
+  barcodeProducts,
+  foods,
+  images,
+  mealIngredients,
+  meals,
+  userFoods,
+  type FoodRow,
+  type IngredientRow,
+  type MealRow,
+  type UserFoodRow,
+} from "../db/schema";
 import { assertLoggableDate, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
 
 type MealData = z.output<typeof mealSchema>;
@@ -60,19 +70,18 @@ export const foodDto = (f: FoodRow): FoodDto => ({
 const ORPHAN_IMAGE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 const aliasExact = (q: string) =>
-  sql`EXISTS (SELECT 1 FROM json_each(${foods.aliases}) WHERE lower(value) = ${q.toLowerCase()})`;
+  sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${foods.aliases}) AS a(value) WHERE lower(a.value) = ${q.toLowerCase()})`;
 
 const aliasContains = (like: string) =>
-  sql`EXISTS (SELECT 1 FROM json_each(${foods.aliases}) WHERE lower(value) LIKE ${like.toLowerCase()} ESCAPE '\\')`;
+  sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${foods.aliases}) AS a(value) WHERE a.value ILIKE ${like} ESCAPE '\\')`;
 
 /** จับคู่แบบตรงตัวกับชื่อหรือ alias */
-export function findExactFoods(db: Db, name: string): FoodRow[] {
+export async function findExactFoods(db: Db, name: string): Promise<FoodRow[]> {
   const q = name.trim();
   return db
     .select()
     .from(foods)
-    .where(or(sql`lower(${foods.name}) = ${q.toLowerCase()}`, aliasExact(q)))
-    .all();
+    .where(or(sql`lower(${foods.name}) = ${q.toLowerCase()}`, aliasExact(q)));
 }
 
 const ingredientDto = (
@@ -92,7 +101,7 @@ const ingredientDto = (
   ...(extra ?? {}),
 });
 
-export function loadMeals(db: Db, rows: MealRow[]): MealDto[] {
+export async function loadMeals(db: Db, rows: MealRow[]): Promise<MealDto[]> {
   if (rows.length === 0) return [];
   const parts: {
     ingredient: IngredientRow;
@@ -102,26 +111,24 @@ export function loadMeals(db: Db, rows: MealRow[]): MealDto[] {
     barcodePackageG: number | null;
     barcodeIsLiquid: boolean | null;
   }[] = [];
-  // แบ่งเป็นชุดละไม่เกิน 500 id เพื่อไม่ให้เกินขีดจำกัดตัวแปรของ SQLite
+  // แบ่งเป็นชุดละไม่เกิน 500 id เพื่อไม่ให้ query ใหญ่เกินไป
   for (let i = 0; i < rows.length; i += 500) {
     const ids = rows.slice(i, i + 500).map((m) => m.id);
-    parts.push(
-      ...db
-        .select({
-          ingredient: mealIngredients,
-          servingLabel: foods.servingLabel,
-          servingG: foods.servingG,
-          barcodeServingG: barcodeProducts.servingG,
-          barcodePackageG: barcodeProducts.packageG,
-          barcodeIsLiquid: barcodeProducts.isLiquid,
-        })
-        .from(mealIngredients)
-        .leftJoin(foods, eq(foods.id, mealIngredients.foodId))
-        .leftJoin(barcodeProducts, eq(barcodeProducts.code, mealIngredients.foodId))
-        .where(inArray(mealIngredients.mealId, ids))
-        .orderBy(asc(mealIngredients.position))
-        .all(),
-    );
+    const chunk = await db
+      .select({
+        ingredient: mealIngredients,
+        servingLabel: foods.servingLabel,
+        servingG: foods.servingG,
+        barcodeServingG: barcodeProducts.servingG,
+        barcodePackageG: barcodeProducts.packageG,
+        barcodeIsLiquid: barcodeProducts.isLiquid,
+      })
+      .from(mealIngredients)
+      .leftJoin(foods, eq(foods.id, mealIngredients.foodId))
+      .leftJoin(barcodeProducts, eq(barcodeProducts.code, mealIngredients.foodId))
+      .where(inArray(mealIngredients.mealId, ids))
+      .orderBy(asc(mealIngredients.position), asc(mealIngredients.id));
+    parts.push(...chunk);
   }
   const byMeal = new Map<string, IngredientDto[]>();
   for (const p of parts) {
@@ -152,24 +159,37 @@ export function loadMeals(db: Db, rows: MealRow[]): MealDto[] {
   });
 }
 
-export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
-  const imagePath = (userId: string, id: string) => path.join(config.dataDir, "uploads", userId, `${id}.jpg`);
-  const removeImage = (userId: string, id: string | null) => {
-    if (id) rmSync(imagePath(userId, id), { force: true });
+export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore }: Deps) {
+  /** ลบไฟล์ในที่เก็บรูปก่อน ถ้าสำเร็จจึงลบแถวในตาราง images เพื่อลองใหม่ได้เมื่อลบไฟล์ล้มเหลว */
+  const deleteUserImages = async (userId: string, ids: string[]) => {
+    if (ids.length === 0) return;
+    try {
+      await imagesStore.remove(userId, ids);
+    } catch (e) {
+      console.error(`[images] ลบไฟล์รูปไม่สำเร็จ userId=${userId} ids=${ids.join(",")}:`, e);
+      return;
+    }
+    await db.delete(images).where(and(eq(images.userId, userId), inArray(images.id, ids)));
   };
 
   /** server คำนวณสารอาหารใหม่เสมอ และใช้ค่าจากฐานข้อมูลอาหารแทนค่าที่หน้าเว็บส่งมา */
-  const buildIngredients = (mealId: string, input: MealData["ingredients"]) => {
-    const rows = input.map((ing, position) => {
+  const buildIngredients = async (tx: Db, mealId: string, input: MealData["ingredients"]) => {
+    const rows: IngredientRow[] = [];
+    for (let position = 0; position < input.length; position++) {
+      const ing = input[position];
       let { ref, refAmount, unit } = ing;
       if (ing.source === "food-catalog") {
-        const food = ing.foodId ? db.select().from(foods).where(eq(foods.id, ing.foodId)).get() : undefined;
+        const food = ing.foodId
+          ? (await tx.select().from(foods).where(eq(foods.id, ing.foodId)).limit(1))[0]
+          : undefined;
         if (!food) throw new HttpError(400, "food-not-found", `ไม่พบ "${ing.name}" ในฐานข้อมูลอาหาร`);
         ref = per100g(food);
         refAmount = 100;
         unit = "g";
       } else if (ing.source === "barcode") {
-        const bp = ing.foodId ? db.select().from(barcodeProducts).where(eq(barcodeProducts.code, ing.foodId)).get() : undefined;
+        const bp = ing.foodId
+          ? (await tx.select().from(barcodeProducts).where(eq(barcodeProducts.code, ing.foodId)).limit(1))[0]
+          : undefined;
         if (!bp || !bp.found || bp.kcal == null)
           throw new HttpError(400, "food-not-found", `ไม่พบ "${ing.name}" ในฐานข้อมูลบาร์โค้ด`);
         ref = { kcal: bp.kcal, carbG: bp.carbG, sugarG: bp.sugarG, proteinG: bp.proteinG, fatG: bp.fatG };
@@ -177,7 +197,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
         unit = "g";
       }
       const n = scaleNutrients(ref, refAmount, ing.amount);
-      return {
+      rows.push({
         id: randomUUID(),
         mealId,
         position,
@@ -193,56 +213,68 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
         ...n,
         source: ing.source,
         foodId: ing.source === "food-catalog" || ing.source === "barcode" ? ing.foodId : null,
-      };
-    });
+      });
+    }
     const kcal = sumNutrients(rows).kcal;
     if (kcal <= 0) throw new HttpError(400, "zero-energy", "พลังงานรวมของมื้อเป็น 0 จึงบันทึกไม่ได้");
     return { rows, kcal };
   };
 
-  const pruneOrphanImages = (userId: string) => {
+  const pruneOrphanImages = async (userId: string) => {
     try {
-      const dir = path.join(config.dataDir, "uploads", userId);
-      const files = readdirSync(dir);
       const cutoff = Date.now() - ORPHAN_IMAGE_MAX_AGE_MS;
-      const used = new Set(
-        db
-          .select({ imageId: meals.imageId })
-          .from(meals)
-          .where(and(eq(meals.userId, userId), isNotNull(meals.imageId)))
-          .all()
-          .map((r) => r.imageId!),
+      const orphans = await db
+        .select({ id: images.id })
+        .from(images)
+        .where(
+          and(
+            eq(images.userId, userId),
+            lt(images.createdAt, cutoff),
+            notExists(
+              db
+                .select({ id: meals.id })
+                .from(meals)
+                .where(and(eq(meals.userId, userId), eq(meals.imageId, images.id))),
+            ),
+          ),
+        );
+      if (orphans.length === 0) return;
+      await deleteUserImages(
+        userId,
+        orphans.map((r) => r.id),
       );
-      for (const file of files) {
-        if (!/^[a-f0-9]{32}\.jpg$/.test(file)) continue;
-        const id = file.slice(0, 32);
-        if (used.has(id)) continue;
-        const full = path.join(dir, file);
-        if (statSync(full).mtimeMs < cutoff) rmSync(full, { force: true });
-      }
-    } catch {
+    } catch (e) {
       // ไม่ให้การเก็บกวาดไฟล์ค้างขัดขวางการอัปโหลดรูปใหม่
+      console.error(`[images] เก็บกวาดรูปกำพร้าไม่สำเร็จ userId=${userId}:`, e);
     }
   };
 
-  const checkMeal = (userId: string, input: MealData, currentMealId?: string) => {
+  const checkMeal = async (tx: Db, userId: string, input: MealData, currentMealId?: string) => {
     assertLoggableDate(input.date);
     if (input.imageId) {
-      if (!existsSync(imagePath(userId, input.imageId)))
-        throw new HttpError(400, "image-not-found", "ไม่พบรูปที่แนบ กรุณาแนบใหม่");
-      const usedBy = db
+      // ล็อกแถวรูปใน transaction เพื่อกันคำขอพร้อมกันแนบรูปเดียวกันให้สองมื้อ
+      const [img] = await tx
+        .select({ id: images.id })
+        .from(images)
+        .where(and(eq(images.id, input.imageId), eq(images.userId, userId)))
+        .for("update");
+      if (!img) throw new HttpError(400, "image-not-found", "ไม่พบรูปที่แนบ กรุณาแนบใหม่");
+      const [usedBy] = await tx
         .select({ id: meals.id })
         .from(meals)
-        .where(and(eq(meals.userId, userId), eq(meals.imageId, input.imageId), currentMealId ? ne(meals.id, currentMealId) : undefined))
-        .get();
+        .where(
+          and(
+            eq(meals.userId, userId),
+            eq(meals.imageId, input.imageId),
+            currentMealId ? ne(meals.id, currentMealId) : undefined,
+          ),
+        )
+        .limit(1);
       if (usedBy) throw new HttpError(409, "image-in-use", "รูปนี้ถูกใช้กับมื้ออื่นแล้ว กรุณาแนบใหม่");
     }
   };
 
-  const ownMeal = (userId: string, id: string) =>
-    db.select().from(meals).where(and(eq(meals.id, id), eq(meals.userId, userId))).get();
-
-  const recordScanComparison = (
+  const recordScanComparison = async (
     userId: string,
     scanId: string | null | undefined,
     finalDishName: string,
@@ -251,64 +283,63 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   ) => {
     if (!scanId) return;
     try {
-      const scan = db
-        .select()
-        .from(aiScans)
-        .where(and(eq(aiScans.id, scanId), eq(aiScans.userId, userId), isNull(aiScans.savedAt)))
-        .get();
-      if (!scan) return;
-      const cmp = compareScan(scan.aiIngredients, finalIngredients);
-      db.update(aiScans)
-        .set({
-          savedAt: Date.now(),
-          finalKcal,
-          dishChanged: isDishNameChanged(scan.aiDishName, finalDishName),
-          kept: cmp.kept,
-          amountChanged: cmp.amountChanged,
-          removedNames: cmp.removedNames,
-          addedNames: cmp.addedNames,
-        })
-        .where(and(eq(aiScans.id, scanId), eq(aiScans.userId, userId), isNull(aiScans.savedAt)))
-        .run();
+      await db.transaction(async (tx) => {
+        const [scan] = await tx
+          .select()
+          .from(aiScans)
+          .where(and(eq(aiScans.id, scanId), eq(aiScans.userId, userId), isNull(aiScans.savedAt)))
+          .for("update");
+        if (!scan) return;
+        const cmp = compareScan(scan.aiIngredients, finalIngredients);
+        await tx
+          .update(aiScans)
+          .set({
+            savedAt: Date.now(),
+            finalKcal,
+            dishChanged: isDishNameChanged(scan.aiDishName, finalDishName),
+            kept: cmp.kept,
+            amountChanged: cmp.amountChanged,
+            removedNames: cmp.removedNames,
+            addedNames: cmp.addedNames,
+          })
+          .where(and(eq(aiScans.id, scanId), eq(aiScans.userId, userId), isNull(aiScans.savedAt)));
+      });
     } catch (e) {
       console.warn("[scan-stats] อัปเดตผลเทียบ ai_scans ไม่สำเร็จ:", e);
     }
   };
 
-  api.get("/meals", (c) => {
-    const rows = db
+  api.get("/meals", async (c) => {
+    const rows = await db
       .select()
       .from(meals)
       .where(and(eq(meals.userId, c.get("user").id), eq(meals.date, dateQuery(c))))
-      .orderBy(asc(meals.createdAt))
-      .all();
-    return c.json({ meals: loadMeals(db, rows) });
+      .orderBy(asc(meals.createdAt), asc(meals.id));
+    return c.json({ meals: await loadMeals(db, rows) });
   });
 
-  api.get("/meals/history", (c) => {
+  api.get("/meals/history", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
     const page = Math.max(1, Math.floor(Number(c.req.query("page")) || 1));
     const size = Math.min(50, Math.max(1, Math.floor(Number(c.req.query("size")) || 20)));
-    const rows = db
+    const rows = await db
       .select()
       .from(meals)
-      .where(and(eq(meals.userId, c.get("user").id), q ? sql`${meals.name} LIKE ${escapeLike(q)} ESCAPE '\\'` : undefined))
-      .orderBy(desc(meals.date), desc(meals.createdAt))
+      .where(and(eq(meals.userId, c.get("user").id), q ? sql`${meals.name} ILIKE ${escapeLike(q)} ESCAPE '\\'` : undefined))
+      .orderBy(desc(meals.date), desc(meals.createdAt), desc(meals.id))
       .limit(size + 1)
-      .offset((page - 1) * size)
-      .all();
-    return c.json({ meals: loadMeals(db, rows.slice(0, size)), hasMore: rows.length > size });
+      .offset((page - 1) * size);
+    return c.json({ meals: await loadMeals(db, rows.slice(0, size)), hasMore: rows.length > size });
   });
 
   // มื้อที่บันทึกบ่อย: นับจากชื่อมื้อใน 200 รายการล่าสุด คืนครั้งล่าสุดของแต่ละชื่อ
-  api.get("/meals/frequent", (c) => {
-    const recent = db
+  api.get("/meals/frequent", async (c) => {
+    const recent = await db
       .select()
       .from(meals)
       .where(eq(meals.userId, c.get("user").id))
-      .orderBy(desc(meals.date), desc(meals.createdAt))
-      .limit(200)
-      .all();
+      .orderBy(desc(meals.date), desc(meals.createdAt), desc(meals.id))
+      .limit(200);
     const groups = new Map<string, { row: MealRow; count: number; order: number }>();
     recent.forEach((row, order) => {
       const key = row.name.trim().toLowerCase();
@@ -317,7 +348,10 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       else groups.set(key, { row, count: 1, order });
     });
     const top = [...groups.values()].sort((a, b) => b.count - a.count || a.order - b.order).slice(0, 8);
-    const loaded = loadMeals(db, top.map((g) => g.row));
+    const loaded = await loadMeals(
+      db,
+      top.map((g) => g.row),
+    );
     const frequent: FrequentMeal[] = top.map((g, i) => ({ meal: loaded[i], count: g.count }));
     return c.json({ frequent });
   });
@@ -325,20 +359,28 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   api.post("/meals", async (c) => {
     const input = await parseBody(c, mealSchema);
     const userId = c.get("user").id;
-    checkMeal(userId, input);
     const id = randomUUID();
-    const { rows, kcal } = buildIngredients(id, input.ingredients);
-    const meal = db.transaction((tx) => {
-      const m = tx
+    const { meal, rows, kcal } = await db.transaction(async (tx) => {
+      await checkMeal(tx, userId, input);
+      const built = await buildIngredients(tx, id, input.ingredients);
+      const [m] = await tx
         .insert(meals)
-        .values({ id, userId, name: input.name, mealType: input.mealType, date: input.date, imageId: input.imageId, kcal, createdAt: Date.now() })
-        .returning()
-        .get();
-      tx.insert(mealIngredients).values(rows).run();
-      return m;
+        .values({
+          id,
+          userId,
+          name: input.name,
+          mealType: input.mealType,
+          date: input.date,
+          imageId: input.imageId,
+          kcal: built.kcal,
+          createdAt: Date.now(),
+        })
+        .returning();
+      await tx.insert(mealIngredients).values(built.rows);
+      return { meal: m, rows: built.rows, kcal: built.kcal };
     });
-    recordScanComparison(userId, input.scanId, input.name, kcal, rows);
-    return c.json(loadMeals(db, [meal])[0], 201);
+    await recordScanComparison(userId, input.scanId, input.name, kcal, rows);
+    return c.json((await loadMeals(db, [meal]))[0], 201);
   });
 
   api.post("/meals/copy", async (c) => {
@@ -347,7 +389,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     if (input.fromDate === input.toDate)
       throw new HttpError(400, "same-date", "เลือกวันที่ปลายทางต่างจากวันที่ต้นทาง");
     const userId = c.get("user").id;
-    const srcRows = db
+    const srcRows = await db
       .select()
       .from(meals)
       .where(
@@ -357,18 +399,20 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
           input.mealType ? eq(meals.mealType, input.mealType) : undefined,
         ),
       )
-      .orderBy(asc(meals.createdAt))
-      .all();
+      .orderBy(asc(meals.createdAt), asc(meals.id));
     if (srcRows.length === 0) throw new HttpError(404, "no-meals", "ไม่มีบันทึกอาหารในวันที่เลือก");
-    const srcMeals = loadMeals(db, srcRows);
+    const srcMeals = await loadMeals(db, srcRows);
     const now = Date.now();
-    const built = srcMeals.map((m, idx) => {
+    const built: { meal: typeof meals.$inferInsert; rows: IngredientRow[] }[] = [];
+    for (let idx = 0; idx < srcMeals.length; idx++) {
+      const m = srcMeals[idx];
       const id = randomUUID();
-      const { rows, kcal } = buildIngredients(
+      const { rows, kcal } = await buildIngredients(
+        db,
         id,
         m.ingredients.map(({ nutrients: _n, serving: _s, packageG: _p, isLiquid: _l, ...rest }) => rest),
       );
-      return {
+      built.push({
         meal: {
           id,
           userId,
@@ -380,53 +424,61 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
           createdAt: now + idx,
         },
         rows,
-      };
+      });
+    }
+    const created = await db.transaction(async (tx) => {
+      const insertedMeals: MealRow[] = [];
+      for (const { meal, rows } of built) {
+        const [m] = await tx.insert(meals).values(meal).returning();
+        await tx.insert(mealIngredients).values(rows);
+        insertedMeals.push(m);
+      }
+      return insertedMeals;
     });
-    const created = db.transaction((tx) =>
-      built.map(({ meal, rows }) => {
-        const m = tx.insert(meals).values(meal).returning().get();
-        tx.insert(mealIngredients).values(rows).run();
-        return m;
-      }),
-    );
-    const result: CopyMealsResult = { copied: created.length, meals: loadMeals(db, created) };
+    const result: CopyMealsResult = { copied: created.length, meals: await loadMeals(db, created) };
     return c.json(result, 201);
   });
 
   api.put("/meals/:id", async (c) => {
     const input = await parseBody(c, mealSchema);
     const userId = c.get("user").id;
-    const old = ownMeal(userId, c.req.param("id"));
-    if (!old) throw notFound();
-    checkMeal(userId, input, old.id);
-    const { rows, kcal } = buildIngredients(old.id, input.ingredients);
-    // ลบส่วนประกอบเก่าและสร้างใหม่ใน transaction เดียว ล้มกลางทางก็ไม่เหลือมื้อที่ไม่มีส่วนประกอบ
-    const meal = db.transaction((tx) => {
-      const m = tx
+    const mealId = c.req.param("id");
+    // ล็อกแถวมื้ออาหารใน transaction เพื่อกันการแก้ไขซ้อนกันหรือทับส่วนประกอบกัน
+    const { meal, oldImageId, rows, kcal } = await db.transaction(async (tx) => {
+      const [old] = await tx
+        .select()
+        .from(meals)
+        .where(and(eq(meals.id, mealId), eq(meals.userId, userId)))
+        .for("update");
+      if (!old) throw notFound();
+      await checkMeal(tx, userId, input, old.id);
+      const built = await buildIngredients(tx, old.id, input.ingredients);
+      const [updated] = await tx
         .update(meals)
-        .set({ name: input.name, mealType: input.mealType, date: input.date, imageId: input.imageId, kcal })
+        .set({ name: input.name, mealType: input.mealType, date: input.date, imageId: input.imageId, kcal: built.kcal })
         .where(eq(meals.id, old.id))
-        .returning()
-        .get();
-      tx.delete(mealIngredients).where(eq(mealIngredients.mealId, old.id)).run();
-      tx.insert(mealIngredients).values(rows).run();
-      return m;
+        .returning();
+      await tx.delete(mealIngredients).where(eq(mealIngredients.mealId, old.id));
+      await tx.insert(mealIngredients).values(built.rows);
+      return { meal: updated, oldImageId: old.imageId, rows: built.rows, kcal: built.kcal };
     });
-    recordScanComparison(userId, input.scanId, input.name, kcal, rows);
-    if (old.imageId !== input.imageId) removeImage(userId, old.imageId);
-    return c.json(loadMeals(db, [meal])[0]);
+    await recordScanComparison(userId, input.scanId, input.name, kcal, rows);
+    if (oldImageId && oldImageId !== input.imageId) await deleteUserImages(userId, [oldImageId]);
+    return c.json((await loadMeals(db, [meal]))[0]);
   });
 
-  api.delete("/meals/:id", (c) => {
+  api.delete("/meals/:id", async (c) => {
     const userId = c.get("user").id;
-    const old = ownMeal(userId, c.req.param("id"));
-    if (!old) throw notFound();
-    db.delete(meals).where(eq(meals.id, old.id)).run();
-    removeImage(userId, old.imageId);
+    const [deleted] = await db
+      .delete(meals)
+      .where(and(eq(meals.id, c.req.param("id")), eq(meals.userId, userId)))
+      .returning({ imageId: meals.imageId });
+    if (!deleted) throw notFound();
+    if (deleted.imageId) await deleteUserImages(userId, [deleted.imageId]);
     return c.json({ ok: true });
   });
 
-  // ---------- รูปอาหาร: เก็บเป็นไฟล์ ไม่เก็บ base64 ในฐานข้อมูล ----------
+  // ---------- รูปอาหาร: เก็บไฟล์ใน ImageStore และบันทึกความเป็นเจ้าของในตาราง images ----------
 
   api.post("/images", async (c) => {
     const { imageBase64 } = await parseBody(c, imageUploadSchema);
@@ -435,17 +487,30 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     if (!isJpeg || bytes.length > LIMITS.imageMaxBytes) throw new HttpError(400, "bad-image", "รูปไม่ถูกต้องหรือใหญ่เกินไป");
     const userId = c.get("user").id;
     const id = randomBytes(16).toString("hex");
-    mkdirSync(path.dirname(imagePath(userId, id)), { recursive: true });
-    writeFileSync(imagePath(userId, id), bytes);
-    pruneOrphanImages(userId);
+    await imagesStore.put(userId, id, bytes);
+    try {
+      await db.insert(images).values({ id, userId, createdAt: Date.now() });
+    } catch (err) {
+      await imagesStore.remove(userId, [id]).catch(() => {});
+      throw err;
+    }
+    await pruneOrphanImages(userId);
     return c.json({ imageId: id }, 201);
   });
 
-  api.get("/images/:id", (c) => {
-    const id = imageIdSchema.safeParse(c.req.param("id"));
-    const file = id.success ? imagePath(c.get("user").id, id.data) : null;
-    if (!file || !existsSync(file)) throw notFound();
-    return c.body(readFileSync(file), 200, {
+  api.get("/images/:id", async (c) => {
+    const parsed = imageIdSchema.safeParse(c.req.param("id"));
+    if (!parsed.success) throw notFound();
+    const userId = c.get("user").id;
+    const [row] = await db
+      .select({ id: images.id })
+      .from(images)
+      .where(and(eq(images.id, parsed.data), eq(images.userId, userId)))
+      .limit(1);
+    if (!row) throw notFound();
+    const bytes = await imagesStore.get(userId, row.id);
+    if (!bytes) throw notFound();
+    return c.body(new Uint8Array(bytes), 200, {
       "Content-Type": "image/jpeg",
       "Cache-Control": "private, max-age=86400",
     });
@@ -453,77 +518,76 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
 
   // ---------- อาหารของฉัน (Custom Foods) ----------
 
-  api.get("/my-foods", (c) => {
+  api.get("/my-foods", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
-    const rows = db
+    const rows = await db
       .select()
       .from(userFoods)
-      .where(and(eq(userFoods.userId, c.get("user").id), q ? sql`${userFoods.name} LIKE ${escapeLike(q)} ESCAPE '\\'` : undefined))
-      .orderBy(desc(userFoods.createdAt))
-      .limit(LIMITS.maxUserFoods)
-      .all();
+      .where(and(eq(userFoods.userId, c.get("user").id), q ? sql`${userFoods.name} ILIKE ${escapeLike(q)} ESCAPE '\\'` : undefined))
+      .orderBy(desc(userFoods.createdAt), desc(userFoods.id))
+      .limit(LIMITS.maxUserFoods);
     return c.json({ foods: rows.map(userFoodDto) });
   });
 
   api.post("/my-foods", async (c) => {
     const input = await parseBody(c, userFoodSchema);
     const userId = c.get("user").id;
-    const count = db
-      .select({ n: sql<number>`count(*)` })
-      .from(userFoods)
-      .where(eq(userFoods.userId, userId))
-      .get()!.n;
-    if (count >= LIMITS.maxUserFoods)
-      throw new HttpError(400, "too-many-foods", `บันทึกอาหารของฉันได้สูงสุด ${LIMITS.maxUserFoods} รายการ`);
-    const row = db
-      .insert(userFoods)
-      .values({
-        id: randomUUID(),
-        userId,
-        name: input.name,
-        unit: input.unit,
-        refAmount: input.refAmount,
-        ...input.ref,
-        createdAt: Date.now(),
-      })
-      .returning()
-      .get();
+    const row = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`user-foods:${userId}`}, 0))`);
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(userFoods)
+        .where(eq(userFoods.userId, userId));
+      if (n >= LIMITS.maxUserFoods)
+        throw new HttpError(400, "too-many-foods", `บันทึกอาหารของฉันได้สูงสุด ${LIMITS.maxUserFoods} รายการ`);
+      const [inserted] = await tx
+        .insert(userFoods)
+        .values({
+          id: randomUUID(),
+          userId,
+          name: input.name,
+          unit: input.unit,
+          refAmount: input.refAmount,
+          ...input.ref,
+          createdAt: Date.now(),
+        })
+        .returning();
+      return inserted;
+    });
     return c.json(userFoodDto(row), 201);
   });
 
   api.put("/my-foods/:id", async (c) => {
     const input = await parseBody(c, userFoodSchema);
-    const row = db
+    const [row] = await db
       .update(userFoods)
       .set({ name: input.name, unit: input.unit, refAmount: input.refAmount, ...input.ref })
       .where(and(eq(userFoods.id, c.req.param("id")), eq(userFoods.userId, c.get("user").id)))
-      .returning()
-      .get();
+      .returning();
     if (!row) throw notFound();
     return c.json(userFoodDto(row));
   });
 
-  api.delete("/my-foods/:id", (c) => {
-    const res = db
+  api.delete("/my-foods/:id", async (c) => {
+    const deleted = await db
       .delete(userFoods)
       .where(and(eq(userFoods.id, c.req.param("id")), eq(userFoods.userId, c.get("user").id)))
-      .run();
-    if (res.changes === 0) throw notFound();
+      .returning({ id: userFoods.id });
+    if (deleted.length === 0) throw notFound();
     return c.json({ ok: true });
   });
 
   // ---------- ฐานข้อมูลอาหาร ----------
 
-  api.get("/foods/search", (c) => {
+  api.get("/foods/search", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
     const like = escapeLike(q);
-    const rows = db
+    const rows = await db
       .select()
       .from(foods)
-      .where(q ? or(sql`${foods.name} LIKE ${like} ESCAPE '\\'`, aliasContains(like)) : undefined)
-      .orderBy(asc(foods.name))
-      .limit(30)
-      .all();
+      .where(q ? or(sql`${foods.name} ILIKE ${like} ESCAPE '\\'`, aliasContains(like)) : undefined)
+      .orderBy(asc(foods.name), asc(foods.id))
+      .limit(30);
     return c.json({ foods: rows.map(foodDto) });
   });
 }

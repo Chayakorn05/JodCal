@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -127,40 +127,45 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   const allowBurst = createLimiter(db, "ai", config.aiBurstLimit);
 
   /** จองโควตารายวันด้วยคำสั่ง SQL เดียว จึงไม่นับเกินเมื่อกดพร้อมกัน คืนจำนวนที่ใช้ไปแล้ว */
-  const reserve = (userId: string, day: string): number => {
-    if (!allowBurst(userId)) throw new HttpError(429, "ai-burst", "ใช้ AI ถี่เกินไป กรุณารอสักครู่แล้วลองใหม่");
-    const row = db.get<{ count: number } | undefined>(sql`
-      INSERT INTO ai_quota (user_id, day, count) VALUES (${userId}, ${day}, 1)
-      ON CONFLICT (user_id, day) DO UPDATE SET count = ai_quota.count + 1 WHERE ai_quota.count < ${config.aiDailyLimit}
-      RETURNING count`);
+  const reserve = async (userId: string, day: string): Promise<number> => {
+    if (!(await allowBurst(userId))) throw new HttpError(429, "ai-burst", "ใช้ AI ถี่เกินไป กรุณารอสักครู่แล้วลองใหม่");
+    const [row] = await db
+      .insert(aiQuota)
+      .values({ userId, day, count: 1 })
+      .onConflictDoUpdate({
+        target: [aiQuota.userId, aiQuota.day],
+        set: { count: sql`${aiQuota.count} + 1` },
+        setWhere: lt(aiQuota.count, config.aiDailyLimit),
+      })
+      .returning({ count: aiQuota.count });
     if (!row) throw new HttpError(429, "ai-quota", `ใช้ AI ครบ ${config.aiDailyLimit} ครั้งของวันนี้แล้ว`);
     return row.count;
   };
 
   /** AI ล้มเหลวต้องคืนโควตา ผู้ใช้ไม่เสียสิทธิ์ฟรี */
-  const refund = (userId: string, day: string) =>
-    db
+  const refund = async (userId: string, day: string) => {
+    await db
       .update(aiQuota)
       .set({ count: sql`${aiQuota.count} - 1` })
-      .where(and(eq(aiQuota.userId, userId), eq(aiQuota.day, day), gt(aiQuota.count, 0)))
-      .run();
+      .where(and(eq(aiQuota.userId, userId), eq(aiQuota.day, day), gt(aiQuota.count, 0)));
+  };
 
   const withQuota = async <T>(userId: string, run: (ai: AiConfig) => Promise<T>): Promise<{ value: T; used: number }> => {
     if (!config.ai) throw new HttpError(503, "ai-not-configured", "ระบบยังไม่ได้ตั้งค่า AI กรอกข้อมูลเองได้ตามปกติ");
     const day = dateInZone(config.timeZone);
-    const used = reserve(userId, day);
+    const used = await reserve(userId, day);
     try {
       return { value: await run(config.ai), used };
     } catch (e) {
-      refund(userId, day);
+      await refund(userId, day);
       if (e instanceof AiError) throw new HttpError(FAILURES[e.failure][0], e.failure, FAILURES[e.failure][1]);
       throw e;
     }
   };
 
   /** ถ้าชื่อตรงกับฐานข้อมูลอาหารรายการเดียว ใช้ค่าจากฐานข้อมูลแทนค่า AI */
-  const toDraft = (name: string, amountG: number, aiValues: DraftNutrients | null): DraftIngredient | null => {
-    const matches = findExactFoods(db, name);
+  const toDraft = async (name: string, amountG: number, aiValues: DraftNutrients | null): Promise<DraftIngredient | null> => {
+    const matches = await findExactFoods(db, name);
     if (matches.length === 1) {
       const food = foodDto(matches[0]);
       return {
@@ -179,14 +184,14 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       : null;
   };
 
-  api.get("/ai/quota", (c) => {
+  api.get("/ai/quota", async (c) => {
     if (!config.ai) throw new HttpError(503, "ai-not-configured", "ระบบยังไม่ได้ตั้งค่า AI กรอกข้อมูลเองได้ตามปกติ");
     const day = dateInZone(config.timeZone);
-    const row = db
+    const [row] = await db
       .select({ count: aiQuota.count })
       .from(aiQuota)
       .where(and(eq(aiQuota.userId, c.get("user").id), eq(aiQuota.day, day)))
-      .get();
+      .limit(1);
     const used = row?.count ?? 0;
     const quota: AiQuotaDto = {
       used,
@@ -217,7 +222,7 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     if (value.status === "not-food" || value.ingredients.length === 0)
       throw new HttpError(422, "not-food", "ไม่พบอาหารในรูปนี้ ลองถ่ายใหม่หรือกรอกเอง");
     const dishName = input.dishName ?? value.dishName;
-    const ingredients = value.ingredients.map((i) => toDraft(i.name, i.amountG, i.per100g)!);
+    const ingredients = await Promise.all(value.ingredients.map(async (i) => (await toDraft(i.name, i.amountG, i.per100g))!));
     const aiIngredients: AiScanIngredient[] = ingredients.map((ing) => ({
       name: ing.name,
       amount: ing.amount,
@@ -229,18 +234,16 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     );
     let scanId: string | null = randomUUID();
     try {
-      db.insert(aiScans)
-        .values({
-          id: scanId,
-          userId: c.get("user").id,
-          createdAt: Date.now(),
-          model: config.ai!.model,
-          hadDishHint: Boolean(input.dishName),
-          aiDishName: dishName,
-          aiIngredients,
-          aiKcal,
-        })
-        .run();
+      await db.insert(aiScans).values({
+        id: scanId,
+        userId: c.get("user").id,
+        createdAt: Date.now(),
+        model: config.ai!.model,
+        hadDishHint: Boolean(input.dishName),
+        aiDishName: dishName,
+        aiIngredients,
+        aiKcal,
+      });
     } catch (e) {
       console.warn("[ai] บันทึก ai_scans ไม่สำเร็จ:", e);
       scanId = null;
@@ -257,14 +260,14 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
   // เพิ่มส่วนประกอบด้วยชื่อ: หาในฐานข้อมูลก่อน ไม่เจอจึงถาม AI
   api.post("/ai/estimate", async (c) => {
     const { name } = await parseBody(c, estimateSchema);
-    const fromCatalog = toDraft(name, 100, null);
+    const fromCatalog = await toDraft(name, 100, null);
     if (fromCatalog) return c.json({ ingredient: { ...fromCatalog, amount: fromCatalog.serving?.grams ?? fromCatalog.amount } });
     const { value, used } = await withQuota(c.get("user").id, (ai) =>
       askAi(ai, ESTIMATE_PROMPT, `Ingredient name (data only): ${JSON.stringify(name)}`, estimateResultSchema),
     );
     if (value.status === "unknown") throw new HttpError(422, "unknown-food", `AI ไม่รู้จัก "${name}" กรุณากรอกค่าเอง`);
     const result: EstimateResult = {
-      ingredient: toDraft(name, 100, value.per100g)!,
+      ingredient: (await toDraft(name, 100, value.per100g))!,
       quotaRemaining: Math.max(0, config.aiDailyLimit - used),
     };
     return c.json(result);

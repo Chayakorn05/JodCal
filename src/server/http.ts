@@ -1,5 +1,5 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { and, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import type { z } from "zod";
 import { addDays, isValidDate, latestDateOnEarth } from "../shared/dates";
@@ -7,12 +7,15 @@ import { LIMITS } from "../shared/constants";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
 import { rateLimitHits, type UserRow } from "./db/schema";
+import type { ImageStore } from "./images";
 import type { PushSender } from "./push";
+import securityHeadersJson from "./security-headers.json";
 
 export type AppEnv = { Variables: { user: UserRow; sessionId: string } };
 export interface Deps {
   db: Db;
   config: Config;
+  images: ImageStore;
   pushSender?: PushSender;
 }
 
@@ -27,6 +30,15 @@ export class HttpError extends Error {
 }
 
 export const notFound = () => new HttpError(404, "not-found", "ไม่พบข้อมูล");
+
+export function isPgUniqueViolation(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur && typeof cur === "object"; i++) {
+    if ((cur as { code?: unknown }).code === "23505") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
 
 export function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
   const r = schema.safeParse(value);
@@ -60,16 +72,8 @@ export function dateQuery(c: Context): string {
   return date;
 }
 
-const SECURITY_HEADERS: readonly [string, string][] = [
-  ["X-Content-Type-Options", "nosniff"],
-  ["X-Frame-Options", "DENY"],
-  ["Referrer-Policy", "strict-origin-when-cross-origin"],
-  ["Permissions-Policy", "camera=(self), microphone=(), geolocation=()"],
-  [
-    "Content-Security-Policy",
-    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
-  ],
-];
+// อยู่ใน JSON เพราะสคริปต์ build ของ Vercel ใช้ชุดเดียวกันกับหน้า static
+const SECURITY_HEADERS = Object.entries(securityHeadersJson);
 
 /** เพิ่ม HTTP security headers ให้ทุกคำตอบรวมถึงหน้า static และ error response */
 export const securityHeaders: MiddlewareHandler = async (c, next) => {
@@ -77,26 +81,31 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
   for (const [name, value] of SECURITY_HEADERS) c.header(name, value);
 };
 
-/** ตัวจำกัดความถี่แบบหน้าต่างเวลา เก็บใน SQLite แยกตาม scope */
+/** ตัวจำกัดความถี่แบบหน้าต่างเวลา เก็บในฐานข้อมูลแยกตาม scope */
 export function createLimiter(db: Db, scope: string, { max, windowMs }: { max: number; windowMs: number }) {
   const prefix = `${scope}:`;
   // ใช้ช่วง [scope:, scope;) แทน LIKE เพื่อให้ตรงตัวพิมพ์เล็กใหญ่และใช้ index (key, ts) ได้
   const upper = `${scope};`;
-  return (key: string): boolean => {
+  return async (key: string): Promise<boolean> => {
     const now = Date.now();
     const cutoff = now - windowMs;
     const scopedKey = `${prefix}${key}`;
-    return db.transaction((tx) => {
-      tx.delete(rateLimitHits)
-        .where(and(gte(rateLimitHits.key, prefix), lt(rateLimitHits.key, upper), lte(rateLimitHits.ts, cutoff)))
-        .run();
-      const count = tx
-        .select({ n: sql<number>`count(*)` })
+    return db.transaction(async (tx) => {
+      // ล็อกระดับ transaction ตาม key เพื่อกันคำขอพร้อมกันข้ามอินสแตนซ์นับเกิน max
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${scopedKey}, 0))`);
+      // ข้ามแถวที่คำขออื่นกำลังลบอยู่ ไม่ต้องรอกันจน deadlock จึงต้องกรองเวลาตอนนับด้วย
+      const expired = tx
+        .select({ id: rateLimitHits.id })
         .from(rateLimitHits)
-        .where(eq(rateLimitHits.key, scopedKey))
-        .get()!.n;
-      if (count >= max) return false;
-      tx.insert(rateLimitHits).values({ key: scopedKey, ts: now }).run();
+        .where(and(gte(rateLimitHits.key, prefix), lt(rateLimitHits.key, upper), lte(rateLimitHits.ts, cutoff)))
+        .for("update", { skipLocked: true });
+      await tx.delete(rateLimitHits).where(inArray(rateLimitHits.id, expired));
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(rateLimitHits)
+        .where(and(eq(rateLimitHits.key, scopedKey), gt(rateLimitHits.ts, cutoff)));
+      if (n >= max) return false;
+      await tx.insert(rateLimitHits).values({ key: scopedKey, ts: now });
       return true;
     });
   };
