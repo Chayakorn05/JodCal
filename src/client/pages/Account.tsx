@@ -1,26 +1,96 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GOAL_BLOCK_MESSAGES, suggestGoal, type Sex } from "../../shared/calc";
-import { ACTIVITY_LEVELS, GOAL_MODES, type ActivityLevel, type GoalMode } from "../../shared/constants";
-import { changePasswordSchema, goalSchema, profileSchema, type Me } from "../../shared/schemas";
-import { api, fmt, notifyChanged } from "../api";
+import { ACTIVITY_LEVELS, GOAL_MODES, REMINDER_MEALS, type ActivityLevel, type GoalMode } from "../../shared/constants";
+import {
+  changePasswordSchema,
+  deleteAccountSchema,
+  goalSchema,
+  isValidTimeZone,
+  profileSchema,
+  pushRemindersSchema,
+  type MealReminderDto,
+  type Me,
+  type PushSettingsDto,
+  type PushTestResult,
+} from "../../shared/schemas";
+import { api, ApiError, fmt, notifyChanged, UNAUTHORIZED, useData } from "../api";
 import { useApp } from "../App";
-import { Field, Notice, Num, useAction } from "../ui";
+import {
+  DENIED_PUSH_MESSAGE,
+  disableDevicePush,
+  enableDevicePush,
+  readDevicePushState,
+  UNSUPPORTED_PUSH_MESSAGE,
+  unsubscribePushBestEffort,
+  type PushSupportState,
+} from "../push";
+import { confirmAction, Field, Notice, Num, useAction } from "../ui";
 
 export function Account() {
-  const { me, setMe } = useApp();
   return (
     <>
       <ProfileForm />
       <GoalForm />
+      <MealRemindersCard />
       <PasswordForm />
-      <section className="card">
-        <h2>บัญชี</h2>
-        <p className="muted">{me.email}</p>
-        <button className="button" onClick={() => api("POST", "/auth/logout").finally(() => setMe(null))}>
+      <AccountCard />
+      <DeleteAccountForm />
+    </>
+  );
+}
+
+function AccountCard() {
+  const { me, setMe } = useApp();
+  const { busy, error, run } = useAction();
+
+  const exportData = () =>
+    run(async () => {
+      let res: Response;
+      try {
+        res = await fetch("/api/account/export");
+      } catch {
+        throw new ApiError(0, "network", "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้");
+      }
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED));
+        throw new ApiError(res.status, json?.error?.code ?? "unknown", json?.error?.message ?? "ดาวน์โหลดข้อมูลไม่สำเร็จ");
+      }
+      const blob = await res.blob();
+      const match = res.headers.get("content-disposition")?.match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = match?.[1] ?? "jodcal-export.json";
+      document.body.append(a);
+      a.click();
+      a.remove();
+      // รอให้เบราว์เซอร์เริ่มดาวน์โหลดก่อนจึงคืนหน่วยความจำ
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    });
+
+  const logout = () =>
+    run(async () => {
+      await unsubscribePushBestEffort();
+      await api("POST", "/auth/logout").catch(() => {});
+      setMe(null);
+    });
+
+  return (
+    <section className="card">
+      <h2>บัญชี</h2>
+      <p className="muted">{me.email}</p>
+      <Notice>{error}</Notice>
+      <div className="actions">
+        <button type="button" className="button" disabled={busy} onClick={exportData}>
+          ดาวน์โหลดข้อมูลของฉัน
+        </button>
+        <button type="button" className="button" disabled={busy} onClick={logout}>
           ออกจากระบบ
         </button>
-      </section>
-    </>
+      </div>
+      <p className="hint">ไฟล์ที่ดาวน์โหลดเป็น JSON มีโปรไฟล์ น้ำหนัก มื้ออาหาร ออกกำลังกาย และอาหารของฉัน ไม่รวมไฟล์รูป</p>
+    </section>
   );
 }
 
@@ -198,6 +268,159 @@ function GoalForm() {
   );
 }
 
+function MealRemindersCard() {
+  const { data: settings, error: loadError } = useData(() => api<PushSettingsDto>("GET", "/push/settings"), []);
+  const [reminders, setReminders] = useState<MealReminderDto[]>(() =>
+    REMINDER_MEALS.map((m) => ({ mealType: m.mealType, time: m.defaultTime, enabled: false })),
+  );
+  const [device, setDevice] = useState<PushSupportState>({ supported: true, permission: "default", subscribed: false });
+  const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "info"; text: string } | null>(null);
+  const { busy, error, setError, run } = useAction();
+
+  const browserTimeZone = (() => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return tz && isValidTimeZone(tz) ? tz : "Asia/Bangkok";
+    } catch {
+      return "Asia/Bangkok";
+    }
+  })();
+
+  useEffect(() => {
+    if (settings) setReminders(settings.reminders);
+  }, [settings]);
+
+  useEffect(() => {
+    let live = true;
+    readDevicePushState(settings?.publicKey).then(
+      (s) => live && setDevice(s),
+      () => live && setDevice((prev) => ({ ...prev, subscribed: false })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [settings?.publicKey]);
+
+  const toggleDevice = () => {
+    setStatusMsg(null);
+    run(async () => {
+      if (!settings?.publicKey) throw new Error("ยังโหลดข้อมูลการแจ้งเตือนไม่เสร็จ");
+      if (device.subscribed) {
+        await disableDevicePush();
+        setStatusMsg({ kind: "ok", text: "ปิดการแจ้งเตือนบนเครื่องนี้แล้ว" });
+      } else {
+        await enableDevicePush(settings.publicKey);
+        setStatusMsg({ kind: "ok", text: "เปิดการแจ้งเตือนบนเครื่องนี้แล้ว" });
+      }
+      setDevice(await readDevicePushState(settings.publicKey));
+    });
+  };
+
+  const sendTest = () => {
+    setStatusMsg(null);
+    run(async () => {
+      const res = await api<PushTestResult>("POST", "/push/test");
+      if (res.sent > 0) {
+        setStatusMsg({ kind: "ok", text: `ส่งแจ้งเตือนทดสอบแล้ว (${res.sent} เครื่อง)` });
+      } else if (res.failed > 0) {
+        throw new Error("ส่งแจ้งเตือนทดสอบไม่สำเร็จ กรุณาเปิดรับแจ้งเตือนบนเครื่องนี้ใหม่");
+      } else {
+        setStatusMsg({ kind: "info", text: "ยังไม่มีอุปกรณ์ที่เปิดรับการแจ้งเตือน" });
+      }
+      if (settings?.publicKey) setDevice(await readDevicePushState(settings.publicKey));
+    });
+  };
+
+  const save = () => {
+    setStatusMsg(null);
+    run(async () => {
+      const parsed = pushRemindersSchema.safeParse({ timeZone: browserTimeZone, reminders });
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+      const updated = await api<PushSettingsDto>("PUT", "/push/reminders", parsed.data);
+      setReminders(updated.reminders);
+      // ตั้งเวลาอย่างเดียวไม่พอ ต้องมีเครื่องที่เปิดรับด้วย
+      if (updated.reminders.some((r) => r.enabled) && !device.subscribed)
+        setStatusMsg({ kind: "info", text: 'บันทึกเวลาแล้ว แต่เครื่องนี้ยังไม่เปิดรับ กด "เปิดบนเครื่องนี้" ถ้าต้องการให้เตือนที่นี่' });
+      else setStatusMsg({ kind: "ok", text: "บันทึกการแจ้งเตือนแล้ว" });
+    });
+  };
+
+  const updateRow = (mealType: MealReminderDto["mealType"], patch: Partial<MealReminderDto>) =>
+    setReminders((prev) => prev.map((r) => (r.mealType === mealType ? { ...r, ...patch } : r)));
+
+  return (
+    <section className="card">
+      <h2>แจ้งเตือนมื้ออาหาร</h2>
+      {loadError && <Notice>{loadError}</Notice>}
+      {!device.supported && <Notice kind="info">{UNSUPPORTED_PUSH_MESSAGE}</Notice>}
+      {device.supported && device.permission === "denied" && <Notice>{DENIED_PUSH_MESSAGE}</Notice>}
+
+      <div className="row-between reminder-device">
+        <span className="muted">
+          เครื่องนี้: {device.subscribed ? "เปิดรับการแจ้งเตือนแล้ว" : "ยังไม่เปิดรับการแจ้งเตือน"}
+        </span>
+        <div className="row-actions">
+          <button
+            type="button"
+            className="button small"
+            disabled={busy || !settings || !device.supported || device.permission === "denied"}
+            onClick={toggleDevice}
+          >
+            {device.subscribed ? "ปิดบนเครื่องนี้" : "เปิดบนเครื่องนี้"}
+          </button>
+          <button type="button" className="button small" disabled={busy || !settings} onClick={sendTest}>
+            ส่งทดสอบ
+          </button>
+        </div>
+      </div>
+
+      <ul className="reminder-list">
+        {REMINDER_MEALS.map((meta) => {
+          const item = reminders.find((r) => r.mealType === meta.mealType) ?? {
+            mealType: meta.mealType,
+            time: meta.defaultTime,
+            enabled: false,
+          };
+          return (
+            <li key={meta.mealType} className="reminder-row">
+              <label className="reminder-toggle">
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={item.enabled}
+                  onChange={(e) => {
+                    setError("");
+                    setStatusMsg(null);
+                    updateRow(meta.mealType, { enabled: e.target.checked });
+                  }}
+                />
+                <span>{meta.label}</span>
+              </label>
+              <input
+                type="time"
+                aria-label={`เวลาแจ้งเตือน${meta.label}`}
+                value={item.time}
+                onChange={(e) => {
+                  setError("");
+                  setStatusMsg(null);
+                  if (e.target.value) updateRow(meta.mealType, { time: e.target.value });
+                }}
+              />
+            </li>
+          );
+        })}
+      </ul>
+
+      <p className="hint">เขตเวลาของเครื่อง: {browserTimeZone} (ระบบจะข้ามการเตือนหากบันทึกมื้อนั้นแล้ว)</p>
+      <Notice>{error}</Notice>
+      {statusMsg && <Notice kind={statusMsg.kind}>{statusMsg.text}</Notice>}
+      <button type="button" className="primary" disabled={busy || !settings} onClick={save}>
+        บันทึกการแจ้งเตือน
+      </button>
+    </section>
+  );
+}
+
 function PasswordForm() {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
@@ -222,7 +445,7 @@ function PasswordForm() {
 
   return (
     <section className="card">
-      <div className="row-between">
+      <div className="row-between reminder-device">
         <h2>รหัสผ่าน</h2>
         {!open && (
           <button className="button small" onClick={() => (setOpen(true), setSaved(false))}>
@@ -252,6 +475,63 @@ function PasswordForm() {
             </button>
             <button className="primary" disabled={busy}>
               บันทึกรหัสผ่านใหม่
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function DeleteAccountForm() {
+  const { setMe } = useApp();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const { busy, error, setError, run } = useAction();
+
+  const submit = () =>
+    run(async () => {
+      const parsed = deleteAccountSchema.safeParse({ currentPassword: password });
+      if (!parsed.success) throw new Error("กรุณากรอกรหัสผ่านปัจจุบัน");
+      const confirmed = await confirmAction("ลบบัญชีถาวร?", {
+        detail: "ข้อมูลทั้งหมดและรูปภาพอาหารจะถูกลบถาวร ไม่สามารถกู้คืนได้",
+        action: "ลบบัญชี",
+      });
+      if (!confirmed) return;
+      await api("POST", "/account/delete", parsed.data);
+      await unsubscribePushBestEffort(false);
+      setMe(null);
+    });
+
+  return (
+    <section className="card">
+      <div className="row-between reminder-device">
+        <h2>ลบบัญชี</h2>
+        {!open && (
+          <button type="button" className="button small danger" onClick={() => (setOpen(true), setError(""))}>
+            ลบบัญชี
+          </button>
+        )}
+      </div>
+      {open && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <p className="hint">ข้อมูลทั้งหมดรวมถึงมื้ออาหาร น้ำหนัก ออกกำลังกาย อาหารของฉัน และรูปภาพจะถูกลบถาวรและกู้คืนไม่ได้</p>
+          <Field label="รหัสผ่านปัจจุบัน">
+            <input type="password" value={password} maxLength={128} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          <Notice>{error}</Notice>
+          <div className="actions">
+            <button type="button" className="button" onClick={() => (setOpen(false), setPassword(""), setError(""))}>
+              ยกเลิก
+            </button>
+            <button className="primary danger-fill" disabled={busy}>
+              ยืนยันลบบัญชี
             </button>
           </div>
         </form>

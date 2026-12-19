@@ -27,6 +27,7 @@ import {
 } from "../../shared/schemas";
 import { api, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
+import { BarcodeScanner } from "../BarcodeScanner";
 import { compressImage } from "../image";
 import { confirmAction, Field, Icon, Notice, Num, useAction } from "../ui";
 
@@ -106,7 +107,8 @@ function MealTab() {
   const [template, setTemplate] = useState<MealDto | null>(editing);
   // รูปที่เพิ่งสแกน: เปิดฟอร์มละเอียดแล้ววิเคราะห์ทันที scanId ทำให้สแกนใหม่ได้ฟอร์มใหม่เสมอ
   const [scan, setScan] = useState<{ id: number; photo: string } | null>(null);
-  const [initialItem, setInitialItem] = useState<{ id: number; item: DraftIngredient } | null>(null);
+  const [initialItem, setInitialItem] = useState<{ id: number; item: DraftIngredient; info?: string } | null>(null);
+  const [barcodeOpen, setBarcodeOpen] = useState(false);
   const [quota, setQuota] = useState<AiQuotaDto | null>(null);
   const myFoods = useData(() => api<{ foods: UserFoodDto[] }>("GET", "/my-foods"), []);
 
@@ -172,6 +174,7 @@ function MealTab() {
           editing={editing}
           initialPhoto={scan?.photo ?? null}
           initialItem={initialItem?.item ?? null}
+          initialInfo={initialItem?.info}
           myFoods={myFoods.data?.foods ?? []}
           quota={quota}
           onQuotaRemaining={onQuotaRemaining}
@@ -180,6 +183,13 @@ function MealTab() {
       ) : (
         <>
           {me.aiEnabled && <ScanButton onPhoto={startScan} quota={quota} />}
+          <section className="card scan">
+            <button type="button" className="button scan-button" onClick={() => setBarcodeOpen(true)}>
+              <Icon name="barcode" size={26} />
+              สแกนบาร์โค้ด
+            </button>
+            <p className="hint">สแกนบาร์โค้ดสินค้า หรือพิมพ์เลขบาร์โค้ดเพื่อดึงข้อมูลโภชนาการจากฉลาก</p>
+          </section>
           <QuickAdd mealType={mealType} mealDate={mealDate} />
           <Frequent
             mealType={mealType}
@@ -208,6 +218,18 @@ function MealTab() {
           </button>
         </>
       )}
+      <BarcodeScanner
+        open={barcodeOpen}
+        onClose={() => setBarcodeOpen(false)}
+        onResult={(item, info) => {
+          setBarcodeOpen(false);
+          setTemplate(null);
+          setScan(null);
+          setInitialItem({ id: Date.now(), item, info });
+          setDetailed(true);
+          window.scrollTo({ top: 0 });
+        }}
+      />
     </>
   );
 }
@@ -301,7 +323,7 @@ function QuickAdd({ mealType, mealDate }: { mealType: MealType; mealDate: string
 }
 
 const toInput = (m: MealDto) =>
-  m.ingredients.map(({ nutrients: _n, serving: _s, ...rest }) => rest);
+  m.ingredients.map(({ nutrients: _n, serving: _s, packageG: _p, isLiquid: _l, ...rest }) => rest);
 
 /** กินบ่อยและประวัติ: กดครั้งเดียวเพื่อบันทึกมื้อเดิมซ้ำ */
 function Frequent({ mealType, mealDate, onAdjust }: { mealType: MealType; mealDate: string; onAdjust: (m: MealDto) => void }) {
@@ -549,6 +571,10 @@ function IngredientRow({
   savedMyFood?: boolean;
 }) {
   const fromCatalog = item.source === "food-catalog";
+  const fromBarcode = item.source === "barcode";
+  const fromFixed = fromCatalog || fromBarcode;
+  const liquid = fromBarcode && Boolean(item.isLiquid);
+  const unitShort = liquid ? "ml" : "g";
   const kcal = item.amount != null && item.ref.kcal != null ? round((item.ref.kcal * item.amount) / item.refAmount) : null;
   const perServing = item.byServing && item.serving;
   const shown = item.amount == null ? null : perServing ? round(item.amount / perServing.grams, 2) : item.amount;
@@ -562,6 +588,7 @@ function IngredientRow({
         <input
           className="grow"
           aria-label="ชื่อส่วนประกอบ"
+          placeholder="ชื่อส่วนประกอบ"
           value={item.name}
           readOnly={fromCatalog}
           maxLength={80}
@@ -573,13 +600,13 @@ function IngredientRow({
       </div>
       <div className="ing-amount">
         <Num aria-label="ปริมาณ" className="amount" value={shown} onChange={setShown} />
-        {fromCatalog && item.serving ? (
+        {fromFixed && item.serving ? (
           <select aria-label="หน่วย" value={item.byServing ? "serving" : "g"} onChange={(e) => onChange({ ...item, byServing: e.target.value === "serving" })}>
             <option value="serving">{item.serving.label}</option>
-            <option value="g">กรัม</option>
+            <option value="g">{liquid ? "ml" : "กรัม"}</option>
           </select>
-        ) : fromCatalog ? (
-          <span className="muted">กรัม</span>
+        ) : fromFixed ? (
+          <span className="muted">{liquid ? "ml" : "กรัม"}</span>
         ) : (
           <select aria-label="หน่วย" value={item.unit} onChange={(e) => setUnit(e.target.value as Unit)}>
             <option value="g">กรัม</option>
@@ -588,11 +615,43 @@ function IngredientRow({
         )}
         <strong className="ing-kcal">{kcal == null ? "— kcal" : `${fmt(kcal)} kcal`}</strong>
       </div>
-      {fromCatalog ? (
+      {fromBarcode && (item.serving || item.packageG != null) && (
+        <div className="ing-shortcuts">
+          {item.serving && (
+            <button
+              type="button"
+              className="button small"
+              onClick={() => onChange({ ...item, amount: item.serving!.grams, byServing: true })}
+            >
+              1 หน่วยบริโภค ({fmt(item.serving.grams)} {unitShort})
+            </button>
+          )}
+          {item.packageG != null && (
+            <button
+              type="button"
+              className="button small"
+              onClick={() => onChange({ ...item, amount: item.packageG!, byServing: false })}
+            >
+              ทั้งห่อ ({fmt(item.packageG)} {unitShort})
+            </button>
+          )}
+        </div>
+      )}
+      {fromFixed ? (
         <p className="hint">
           <span className="tag">{SOURCE_LABELS[item.source]}</span>{" "}
-          {perServing ? `1 ${perServing.label} ประมาณ ${perServing.grams} g · ` : ""}
-          {fmt(item.ref.kcal!)} kcal ต่อ 100 g
+          {perServing ? `1 ${perServing.label} ประมาณ ${fmt(perServing.grams)} ${unitShort} · ` : ""}
+          {fmt(item.ref.kcal!)} kcal ต่อ 100 {unitShort}
+          {liquid && " · คิด 1 ml = 1 g"}
+          {fromBarcode && (
+            <>
+              {" · "}
+              <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener noreferrer">
+                ข้อมูลจาก Open Food Facts
+              </a>{" "}
+              (กรุณาเทียบกับฉลาก)
+            </>
+          )}
         </p>
       ) : (
         <>
@@ -638,6 +697,7 @@ interface BuilderProps {
   /** รูปจากปุ่มสแกน: วิเคราะห์ทันทีเมื่อเปิดฟอร์ม */
   initialPhoto: string | null;
   initialItem: DraftIngredient | null;
+  initialInfo?: string;
   myFoods: UserFoodDto[];
   quota: AiQuotaDto | null;
   onQuotaRemaining: (remaining: number) => void;
@@ -645,7 +705,7 @@ interface BuilderProps {
 }
 
 /** ฟอร์มละเอียด: ประกอบมื้อจากส่วนประกอบทีละอย่าง ใช้ตอนแก้ไขมื้อ ปรับมื้อเก่า หรือวิเคราะห์จากรูป */
-function Builder({ mealType, mealDate, template, editing, initialPhoto, initialItem, myFoods, quota, onQuotaRemaining, onClose }: BuilderProps) {
+function Builder({ mealType, mealDate, template, editing, initialPhoto, initialItem, initialInfo, myFoods, quota, onQuotaRemaining, onClose }: BuilderProps) {
   const { me, setDate, go } = useApp();
   const [name, setName] = useState(template?.name ?? initialItem?.name ?? "");
   const [items, setItems] = useState<Draft[]>(() =>
@@ -653,11 +713,13 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, initialI
   );
   const [savedKeys, setSavedKeys] = useState<number[]>([]);
   const [imageId, setImageId] = useState<string | null>(editing?.imageId ?? null);
+  const [scanId, setScanId] = useState<string | null>(null);
   const [photo, setPhoto] = useState<string | null>(initialPhoto);
   const [analyzing, setAnalyzing] = useState(false);
   const [query, setQuery] = useState("");
   const [foods, setFoods] = useState<FoodDto[]>([]);
-  const [info, setInfo] = useState("");
+  const [info, setInfo] = useState(initialInfo ?? "");
+  const [barcodeOpen, setBarcodeOpen] = useState(false);
   const { busy, error, setError, run } = useAction();
   const q = useDebounced(query.trim());
 
@@ -721,6 +783,7 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, initialI
     try {
       const r = await api<AnalyzeResult>("POST", "/ai/analyze", { imageBase64: img, dishName });
       onQuotaRemaining(r.quotaRemaining);
+      setScanId(r.scanId);
       setName(r.dishName);
       setItems(r.ingredients.map((i) => draft(i)));
       setInfo(`AI ประมาณให้แล้ว กรุณาตรวจปริมาณก่อนบันทึก (โควตาวันนี้เหลือ ${r.quotaRemaining} ครั้ง)`);
@@ -737,6 +800,7 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, initialI
       const img = await compressImage(file);
       setPhoto(img);
       setImageId(null);
+      setScanId(null);
       // ยังไม่มีส่วนประกอบ: วิเคราะห์ให้เลย ถ้ามีแล้วให้ผู้ใช้กดเองเพื่อไม่ทับสิ่งที่แก้ไว้
       if (me.aiEnabled && !quotaExhausted && items.length === 0) await doAnalyze(img);
     });
@@ -763,8 +827,8 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, initialI
   const save = () =>
     run(async () => {
       if (!ready) throw new Error("กรอกปริมาณและพลังงานของทุกส่วนประกอบก่อนบันทึก");
-      const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, ...rest }) => rest);
-      const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients });
+      const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, ...rest }) => rest);
+      const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients, scanId });
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       const body = { ...parsed.data };
       if (photo) body.imageId = (await api<{ imageId: string }>("POST", "/images", { imageBase64: photo })).imageId;
@@ -797,7 +861,7 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, initialI
               </label>
             )}
             {preview && (
-              <button type="button" className="link" onClick={() => (setPhoto(null), setImageId(null))}>
+              <button type="button" className="link" onClick={() => (setPhoto(null), setImageId(null), setScanId(null))}>
                 เอารูปออก
               </button>
             )}
@@ -841,9 +905,32 @@ function Builder({ mealType, mealDate, template, editing, initialPhoto, initialI
         ))}
       </ul>
 
-      <Field label={items.length ? "เพิ่มส่วนประกอบอีก" : "ค้นหาอาหารเพื่อเพิ่มส่วนประกอบ"}>
-        <input value={query} maxLength={80} placeholder="พิมพ์ชื่ออาหาร เช่น ข้าวสวย ไข่ต้ม" onChange={(e) => setQuery(e.target.value)} />
-      </Field>
+      <div className="field">
+        <span>{items.length ? "เพิ่มส่วนประกอบอีก" : "ค้นหาอาหารเพื่อเพิ่มส่วนประกอบ"}</span>
+        <div className="barcode-search-row">
+          <input
+            className="grow"
+            aria-label={items.length ? "เพิ่มส่วนประกอบอีก" : "ค้นหาอาหารเพื่อเพิ่มส่วนประกอบ"}
+            value={query}
+            maxLength={80}
+            placeholder="พิมพ์ชื่ออาหาร เช่น ข้าวสวย ไข่ต้ม"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button type="button" className="button" onClick={() => setBarcodeOpen(true)}>
+            <Icon name="barcode" size={20} />
+            สแกนบาร์โค้ด
+          </button>
+        </div>
+      </div>
+      <BarcodeScanner
+        open={barcodeOpen}
+        onClose={() => setBarcodeOpen(false)}
+        onResult={(item, msg) => {
+          setBarcodeOpen(false);
+          add(draft(item));
+          setInfo(msg ?? "");
+        }}
+      />
       {query.trim() && (() => {
         const needle = query.trim().toLowerCase();
         const myMatches = myFoods.filter((f) => f.name.toLowerCase().includes(needle));

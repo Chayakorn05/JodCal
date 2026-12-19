@@ -1,16 +1,19 @@
 import { getConnInfo } from "@hono/node-server/conninfo";
-import type { Context } from "hono";
+import { and, eq, gte, lt, lte, sql } from "drizzle-orm";
+import type { Context, MiddlewareHandler } from "hono";
 import type { z } from "zod";
 import { addDays, isValidDate, latestDateOnEarth } from "../shared/dates";
 import { LIMITS } from "../shared/constants";
 import type { Config } from "./config";
 import type { Db } from "./db/client";
-import type { UserRow } from "./db/schema";
+import { rateLimitHits, type UserRow } from "./db/schema";
+import type { PushSender } from "./push";
 
 export type AppEnv = { Variables: { user: UserRow; sessionId: string } };
 export interface Deps {
   db: Db;
   config: Config;
+  pushSender?: PushSender;
 }
 
 export class HttpError extends Error {
@@ -57,20 +60,45 @@ export function dateQuery(c: Context): string {
   return date;
 }
 
-/** ตัวจำกัดความถี่แบบหน้าต่างเวลา เก็บในหน่วยความจำ */
-export function createLimiter({ max, windowMs }: { max: number; windowMs: number }) {
-  const hits = new Map<string, number[]>();
+const SECURITY_HEADERS: readonly [string, string][] = [
+  ["X-Content-Type-Options", "nosniff"],
+  ["X-Frame-Options", "DENY"],
+  ["Referrer-Policy", "strict-origin-when-cross-origin"],
+  ["Permissions-Policy", "camera=(self), microphone=(), geolocation=()"],
+  [
+    "Content-Security-Policy",
+    "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  ],
+];
+
+/** เพิ่ม HTTP security headers ให้ทุกคำตอบรวมถึงหน้า static และ error response */
+export const securityHeaders: MiddlewareHandler = async (c, next) => {
+  await next();
+  for (const [name, value] of SECURITY_HEADERS) c.header(name, value);
+};
+
+/** ตัวจำกัดความถี่แบบหน้าต่างเวลา เก็บใน SQLite แยกตาม scope */
+export function createLimiter(db: Db, scope: string, { max, windowMs }: { max: number; windowMs: number }) {
+  const prefix = `${scope}:`;
+  // ใช้ช่วง [scope:, scope;) แทน LIKE เพื่อให้ตรงตัวพิมพ์เล็กใหญ่และใช้ index (key, ts) ได้
+  const upper = `${scope};`;
   return (key: string): boolean => {
     const now = Date.now();
-    const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
-    if (recent.length >= max) {
-      hits.set(key, recent);
-      return false;
-    }
-    recent.push(now);
-    hits.set(key, recent);
-    if (hits.size > 10_000) for (const [k, v] of hits) if (now - v[v.length - 1] >= windowMs) hits.delete(k);
-    return true;
+    const cutoff = now - windowMs;
+    const scopedKey = `${prefix}${key}`;
+    return db.transaction((tx) => {
+      tx.delete(rateLimitHits)
+        .where(and(gte(rateLimitHits.key, prefix), lt(rateLimitHits.key, upper), lte(rateLimitHits.ts, cutoff)))
+        .run();
+      const count = tx
+        .select({ n: sql<number>`count(*)` })
+        .from(rateLimitHits)
+        .where(eq(rateLimitHits.key, scopedKey))
+        .get()!.n;
+      if (count >= max) return false;
+      tx.insert(rateLimitHits).values({ key: scopedKey, ts: now }).run();
+      return true;
+    });
   };
 }
 

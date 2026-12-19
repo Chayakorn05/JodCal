@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { scaleNutrients, sumNutrients, type Nutrients } from "../../shared/calc";
-import { LIMITS } from "../../shared/constants";
+import { LIMITS, type Unit } from "../../shared/constants";
+import { compareScan, isDishNameChanged } from "../../shared/scan-stats";
 import {
   copyMealsSchema,
   imageIdSchema,
@@ -21,7 +22,7 @@ import {
 } from "../../shared/schemas";
 import type { z } from "zod";
 import type { Db } from "../db/client";
-import { foods, mealIngredients, meals, userFoods, type FoodRow, type IngredientRow, type MealRow, type UserFoodRow } from "../db/schema";
+import { aiScans, barcodeProducts, foods, mealIngredients, meals, userFoods, type FoodRow, type IngredientRow, type MealRow, type UserFoodRow } from "../db/schema";
 import { assertLoggableDate, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
 
 type MealData = z.output<typeof mealSchema>;
@@ -74,7 +75,11 @@ export function findExactFoods(db: Db, name: string): FoodRow[] {
     .all();
 }
 
-const ingredientDto = (r: IngredientRow, serving: ServingInfo | null): IngredientDto => ({
+const ingredientDto = (
+  r: IngredientRow,
+  serving: ServingInfo | null,
+  extra?: { packageG: number | null; isLiquid: boolean },
+): IngredientDto => ({
   name: r.name,
   amount: r.amount,
   refAmount: r.refAmount,
@@ -84,25 +89,57 @@ const ingredientDto = (r: IngredientRow, serving: ServingInfo | null): Ingredien
   source: r.source,
   foodId: r.foodId,
   serving,
+  ...(extra ?? {}),
 });
 
 export function loadMeals(db: Db, rows: MealRow[]): MealDto[] {
   if (rows.length === 0) return [];
-  const parts = db
-    .select({
-      ingredient: mealIngredients,
-      servingLabel: foods.servingLabel,
-      servingG: foods.servingG,
-    })
-    .from(mealIngredients)
-    .leftJoin(foods, eq(foods.id, mealIngredients.foodId))
-    .where(inArray(mealIngredients.mealId, rows.map((m) => m.id)))
-    .orderBy(asc(mealIngredients.position))
-    .all();
+  const parts: {
+    ingredient: IngredientRow;
+    servingLabel: string | null;
+    servingG: number | null;
+    barcodeServingG: number | null;
+    barcodePackageG: number | null;
+    barcodeIsLiquid: boolean | null;
+  }[] = [];
+  // แบ่งเป็นชุดละไม่เกิน 500 id เพื่อไม่ให้เกินขีดจำกัดตัวแปรของ SQLite
+  for (let i = 0; i < rows.length; i += 500) {
+    const ids = rows.slice(i, i + 500).map((m) => m.id);
+    parts.push(
+      ...db
+        .select({
+          ingredient: mealIngredients,
+          servingLabel: foods.servingLabel,
+          servingG: foods.servingG,
+          barcodeServingG: barcodeProducts.servingG,
+          barcodePackageG: barcodeProducts.packageG,
+          barcodeIsLiquid: barcodeProducts.isLiquid,
+        })
+        .from(mealIngredients)
+        .leftJoin(foods, eq(foods.id, mealIngredients.foodId))
+        .leftJoin(barcodeProducts, eq(barcodeProducts.code, mealIngredients.foodId))
+        .where(inArray(mealIngredients.mealId, ids))
+        .orderBy(asc(mealIngredients.position))
+        .all(),
+    );
+  }
+  const byMeal = new Map<string, IngredientDto[]>();
+  for (const p of parts) {
+    const isBarcode = p.ingredient.source === "barcode";
+    const serving =
+      p.ingredient.source === "food-catalog"
+        ? servingOf(p.servingLabel, p.servingG)
+        : isBarcode && p.barcodeServingG != null
+          ? { label: "หน่วยบริโภค", grams: p.barcodeServingG }
+          : null;
+    const extra = isBarcode ? { packageG: p.barcodePackageG ?? null, isLiquid: p.barcodeIsLiquid ?? false } : undefined;
+    const dto = ingredientDto(p.ingredient, serving, extra);
+    const list = byMeal.get(p.ingredient.mealId);
+    if (list) list.push(dto);
+    else byMeal.set(p.ingredient.mealId, [dto]);
+  }
   return rows.map((m) => {
-    const ingredients = parts
-      .filter((p) => p.ingredient.mealId === m.id)
-      .map((p) => ingredientDto(p.ingredient, servingOf(p.servingLabel, p.servingG)));
+    const ingredients = byMeal.get(m.id) ?? [];
     return {
       id: m.id,
       name: m.name,
@@ -131,6 +168,13 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
         ref = per100g(food);
         refAmount = 100;
         unit = "g";
+      } else if (ing.source === "barcode") {
+        const bp = ing.foodId ? db.select().from(barcodeProducts).where(eq(barcodeProducts.code, ing.foodId)).get() : undefined;
+        if (!bp || !bp.found || bp.kcal == null)
+          throw new HttpError(400, "food-not-found", `ไม่พบ "${ing.name}" ในฐานข้อมูลบาร์โค้ด`);
+        ref = { kcal: bp.kcal, carbG: bp.carbG, sugarG: bp.sugarG, proteinG: bp.proteinG, fatG: bp.fatG };
+        refAmount = 100;
+        unit = "g";
       }
       const n = scaleNutrients(ref, refAmount, ing.amount);
       return {
@@ -148,7 +192,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
         refFatG: ref.fatG,
         ...n,
         source: ing.source,
-        foodId: ing.source === "food-catalog" ? ing.foodId : null,
+        foodId: ing.source === "food-catalog" || ing.source === "barcode" ? ing.foodId : null,
       };
     });
     const kcal = sumNutrients(rows).kcal;
@@ -197,6 +241,39 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
 
   const ownMeal = (userId: string, id: string) =>
     db.select().from(meals).where(and(eq(meals.id, id), eq(meals.userId, userId))).get();
+
+  const recordScanComparison = (
+    userId: string,
+    scanId: string | null | undefined,
+    finalDishName: string,
+    finalKcal: number,
+    finalIngredients: { name: string; amount: number; unit: Unit }[],
+  ) => {
+    if (!scanId) return;
+    try {
+      const scan = db
+        .select()
+        .from(aiScans)
+        .where(and(eq(aiScans.id, scanId), eq(aiScans.userId, userId), isNull(aiScans.savedAt)))
+        .get();
+      if (!scan) return;
+      const cmp = compareScan(scan.aiIngredients, finalIngredients);
+      db.update(aiScans)
+        .set({
+          savedAt: Date.now(),
+          finalKcal,
+          dishChanged: isDishNameChanged(scan.aiDishName, finalDishName),
+          kept: cmp.kept,
+          amountChanged: cmp.amountChanged,
+          removedNames: cmp.removedNames,
+          addedNames: cmp.addedNames,
+        })
+        .where(and(eq(aiScans.id, scanId), eq(aiScans.userId, userId), isNull(aiScans.savedAt)))
+        .run();
+    } catch (e) {
+      console.warn("[scan-stats] อัปเดตผลเทียบ ai_scans ไม่สำเร็จ:", e);
+    }
+  };
 
   api.get("/meals", (c) => {
     const rows = db
@@ -260,6 +337,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       tx.insert(mealIngredients).values(rows).run();
       return m;
     });
+    recordScanComparison(userId, input.scanId, input.name, kcal, rows);
     return c.json(loadMeals(db, [meal])[0], 201);
   });
 
@@ -288,7 +366,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       const id = randomUUID();
       const { rows, kcal } = buildIngredients(
         id,
-        m.ingredients.map(({ nutrients: _n, serving: _s, ...rest }) => rest),
+        m.ingredients.map(({ nutrients: _n, serving: _s, packageG: _p, isLiquid: _l, ...rest }) => rest),
       );
       return {
         meal: {
@@ -334,6 +412,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
       tx.insert(mealIngredients).values(rows).run();
       return m;
     });
+    recordScanComparison(userId, input.scanId, input.name, kcal, rows);
     if (old.imageId !== input.imageId) removeImage(userId, old.imageId);
     return c.json(loadMeals(db, [meal])[0]);
   });

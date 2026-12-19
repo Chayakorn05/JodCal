@@ -2,10 +2,11 @@
 import { z } from "zod";
 import { ACTIVITY_LEVELS, EXERCISES, GOAL_MODES, INGREDIENT_SOURCES, LIMITS, MEAL_TYPES, UNITS } from "./constants";
 import type { DraftNutrients, GoalTargets, Nutrients, Sex, Totals } from "./calc";
-import type { ActivityLevel, ExerciseKind, GoalMode, IngredientSource, MealType, Unit } from "./constants";
+import type { ActivityLevel, ExerciseKind, GoalMode, IngredientSource, MealType, ReminderMealType, Unit } from "./constants";
 import { isValidDate } from "./dates";
 
-z.config(z.locales.th());
+// CSP ของเว็บห้าม new Function จึงปิด JIT ของ zod ในเบราว์เซอร์ (ฝั่ง server ยังใช้ตามปกติ)
+z.config({ ...z.locales.th(), jitless: "document" in globalThis });
 
 const keys = <T extends object>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
 const num = (min: number, max: number) => z.number().min(min).max(max);
@@ -24,6 +25,9 @@ export const loginSchema = z.object({ email: emailSchema, password: z.string().m
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(128),
   newPassword: z.string().min(8, "รหัสผ่านใหม่ต้องยาว 8–128 ตัว").max(128, "รหัสผ่านใหม่ต้องยาว 8–128 ตัว"),
+});
+export const deleteAccountSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
 });
 
 export const profileSchema = z.object({
@@ -79,6 +83,7 @@ export const mealSchema = z.object({
   date: dateSchema,
   imageId: imageIdSchema.nullable().default(null),
   ingredients: ingredientsSchema,
+  scanId: z.string().max(64).nullable().optional(),
 });
 
 export const exerciseSchema = z.object({
@@ -112,6 +117,76 @@ export const imageUploadSchema = z.object({ imageBase64: imageBase64Schema });
 export const analyzeSchema = z.object({ imageBase64: imageBase64Schema, dishName: nameSchema.optional() });
 export const estimateSchema = z.object({ name: nameSchema });
 
+// ---------- Web Push และแจ้งเตือนมื้ออาหาร ----------
+
+const ALLOWED_PUSH_SUFFIXES = [".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com"] as const;
+
+export function isAllowedPushEndpoint(raw: string): boolean {
+  if (!raw || raw.length > 2048) return false;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  if (url.username !== "" || url.password !== "") return false;
+  if (url.port !== "") return false;
+  const host = url.hostname.toLowerCase();
+  if (host === "fcm.googleapis.com") return true;
+  return ALLOWED_PUSH_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
+function decodeBase64UrlLength(s: string): number | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
+  try {
+    const padded = s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4);
+    return atob(padded).length;
+  } catch {
+    return null;
+  }
+}
+
+export function isValidTimeZone(tz: string): boolean {
+  if (!tz || tz.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const pushSubscriptionSchema = z.object({
+  endpoint: z.string().trim().min(1).max(2048).refine(isAllowedPushEndpoint, "ปลายทางแจ้งเตือนไม่ถูกต้องหรือไม่อนุญาต"),
+  keys: z.object({
+    p256dh: z.string().refine((s) => decodeBase64UrlLength(s) === 65, "คีย์ p256dh ไม่ถูกต้อง"),
+    auth: z.string().refine((s) => decodeBase64UrlLength(s) === 16, "คีย์ auth ไม่ถูกต้อง"),
+  }),
+});
+
+export const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().trim().min(1).max(2048),
+});
+
+export const reminderMealTypeSchema = z.enum(["breakfast", "lunch", "dinner"]);
+export const reminderTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "เวลาต้องอยู่ในรูปแบบ HH:MM");
+
+export const pushReminderItemSchema = z.object({
+  mealType: reminderMealTypeSchema,
+  time: reminderTimeSchema,
+  enabled: z.boolean(),
+});
+
+export const pushRemindersSchema = z.object({
+  timeZone: z.string().trim().min(1).max(100).refine(isValidTimeZone, "เขตเวลาไม่ถูกต้อง"),
+  reminders: z
+    .array(pushReminderItemSchema)
+    .min(1)
+    .max(3)
+    .refine((items) => new Set(items.map((i) => i.mealType)).size === items.length, "มีมื้ออาหารซ้ำกัน"),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type ProfileInput = z.infer<typeof profileSchema>;
@@ -122,6 +197,8 @@ export type MealInput = z.input<typeof mealSchema>;
 export type ExerciseInput = z.infer<typeof exerciseSchema>;
 export type UserFoodInput = z.input<typeof userFoodSchema>;
 export type CopyMealsInput = z.infer<typeof copyMealsSchema>;
+export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
+export type PushRemindersInput = z.infer<typeof pushRemindersSchema>;
 
 // ---------- รูปแบบข้อมูลที่ API ส่งกลับ ----------
 
@@ -164,6 +241,8 @@ export interface IngredientDto {
   source: IngredientSource;
   foodId: string | null;
   serving: ServingInfo | null;
+  packageG?: number | null;
+  isLiquid?: boolean;
 }
 
 export interface MealDto {
@@ -233,9 +312,24 @@ export interface DraftIngredient {
   source: IngredientSource;
   foodId: string | null;
   serving: ServingInfo | null;
+  packageG?: number | null;
+  isLiquid?: boolean;
 }
 
+export interface BarcodeProductDto {
+  code: string;
+  name: string | null;
+  brand: string | null;
+  per100g: DraftNutrients;
+  servingG: number | null;
+  packageG: number | null;
+  isLiquid: boolean;
+}
+
+export type BarcodeLookupResult = { found: false; code: string } | { found: true; product: BarcodeProductDto };
+
 export interface AnalyzeResult {
+  scanId: string | null;
   dishName: string;
   ingredients: DraftIngredient[];
   quotaRemaining: number;
@@ -270,4 +364,21 @@ export interface WeeklyDay {
   proteinG: number;
   fatG: number;
   burnedKcal: number;
+}
+
+export interface MealReminderDto {
+  mealType: ReminderMealType;
+  time: string;
+  enabled: boolean;
+}
+
+export interface PushSettingsDto {
+  publicKey: string;
+  timeZone: string;
+  reminders: MealReminderDto[];
+}
+
+export interface PushTestResult {
+  sent: number;
+  failed: number;
 }

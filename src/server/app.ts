@@ -1,11 +1,13 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { HttpError, type AppEnv, type Deps } from "./http";
+import { HttpError, securityHeaders, type AppEnv, type Deps } from "./http";
 import { registerActivityRoutes } from "./routes/activity";
 import { registerAiRoutes } from "./routes/ai";
 import { registerAuthRoutes } from "./routes/auth";
+import { registerBarcodeRoutes } from "./routes/barcode";
 import { registerMealRoutes } from "./routes/meals";
 import { registerProfileRoutes } from "./routes/profile";
+import { registerPushRoutes } from "./routes/push";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -18,6 +20,8 @@ export function createApi(deps: Deps): Hono<AppEnv> {
     return c.json({ error: { code: "internal", message: "เกิดข้อผิดพลาดในระบบ" } }, 500);
   });
   api.notFound((c) => c.json({ error: { code: "not-found", message: "ไม่พบข้อมูล" } }, 404));
+
+  api.use("*", securityHeaders);
 
   // กัน CSRF: คำขอที่แก้ข้อมูลต้องมี Origin ตรงกับเว็บและเป็น JSON
   api.use("*", async (c, next) => {
@@ -45,8 +49,10 @@ export function createApi(deps: Deps): Hono<AppEnv> {
   api.use("*", requireAuth);
   registerProfileRoutes(api, deps);
   registerMealRoutes(api, deps);
+  registerBarcodeRoutes(api, deps);
   registerAiRoutes(api, deps);
   registerActivityRoutes(api, deps);
+  registerPushRoutes(api, deps);
 
   return api;
 }

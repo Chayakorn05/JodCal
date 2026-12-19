@@ -1,12 +1,14 @@
-import { and, desc, eq, gt, lt, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, ne } from "drizzle-orm";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
+import { rmSync } from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import { bmi } from "../../shared/calc";
-import { changePasswordSchema, loginSchema, registerSchema, type Me } from "../../shared/schemas";
+import { changePasswordSchema, deleteAccountSchema, loginSchema, registerSchema, type Me } from "../../shared/schemas";
 import type { Db } from "../db/client";
-import { sessions, users, weightLogs, type UserRow } from "../db/schema";
+import { rateLimitHits, sessions, users, weightLogs, type UserRow } from "../db/schema";
 import { clientIp, createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -65,7 +67,7 @@ export function toMe({ db, config }: Deps, u: UserRow): Me {
 
 export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHandler<AppEnv> {
   const { db, config } = deps;
-  const allow = createLimiter(config.loginLimit);
+  const allow = createLimiter(db, "login", config.loginLimit);
   let dummyHash: Promise<string> | null = null;
 
   const setSessionCookie = (c: Context, token: string) =>
@@ -171,6 +173,29 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
 
   api.post("/auth/logout", requireAuth, (c) => {
     db.delete(sessions).where(eq(sessions.id, c.get("sessionId"))).run();
+    deleteCookie(c, COOKIE, { path: "/api" });
+    return c.json({ ok: true });
+  });
+
+  // ลบบัญชีถาวร: ยืนยันรหัสผ่าน ลบฐานข้อมูลก่อน แล้วค่อยลบโฟลเดอร์รูป
+  api.post("/account/delete", requireAuth, async (c) => {
+    const input = await parseBody(c, deleteAccountSchema);
+    const user = c.get("user");
+    throttle(c, user.email);
+    if (!(await verifyPassword(input.currentPassword, user.passwordHash)))
+      throw new HttpError(400, "bad-current-password", "รหัสผ่านปัจจุบันไม่ถูกต้อง");
+    db.transaction((tx) => {
+      // ตารางนี้ไม่ผูกกับ users จึงต้องลบเอง รวมแถวที่มีอีเมลของผู้ใช้
+      tx.delete(rateLimitHits).where(inArray(rateLimitHits.key, [`ai:${user.id}`, `login:email:${user.email}`, `push:${user.id}`, `barcode:${user.id}`])).run();
+      tx.delete(users).where(eq(users.id, user.id)).run();
+    });
+    // บัญชีถูกลบไปแล้ว ถ้าลบรูปไม่สำเร็จ (เช่น ไฟล์ถูกล็อก) ให้บันทึกไว้ให้ผู้ดูแลลบเอง ไม่ตอบผู้ใช้ว่าล้มเหลว
+    const uploads = path.join(config.dataDir, "uploads", user.id);
+    try {
+      rmSync(uploads, { recursive: true, force: true, maxRetries: 3 });
+    } catch (e) {
+      console.error(`[account] ลบโฟลเดอร์รูปของบัญชีที่ถูกลบไม่สำเร็จ ต้องลบเอง: ${uploads}`, e);
+    }
     deleteCookie(c, COOKIE, { path: "/api" });
     return c.json({ ok: true });
   });

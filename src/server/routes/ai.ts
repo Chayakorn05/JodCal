@@ -1,8 +1,10 @@
 import { and, eq, gt, sql } from "drizzle-orm";
 import type { Hono } from "hono";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { DraftNutrients } from "../../shared/calc";
+import { round, scaleNutrients, type DraftNutrients } from "../../shared/calc";
 import { dateInZone } from "../../shared/dates";
+import type { AiScanIngredient } from "../../shared/scan-stats";
 import {
   analyzeSchema,
   estimateSchema,
@@ -12,7 +14,7 @@ import {
   type EstimateResult,
 } from "../../shared/schemas";
 import type { AiConfig } from "../config";
-import { aiQuota } from "../db/schema";
+import { aiQuota, aiScans } from "../db/schema";
 import { createLimiter, HttpError, parseBody, type AppEnv, type Deps } from "../http";
 import { findExactFoods, foodDto } from "./meals";
 
@@ -122,7 +124,7 @@ async function askAiOnce<S extends z.ZodType>(ai: AiConfig, system: string, user
 }
 
 export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
-  const allowBurst = createLimiter(config.aiBurstLimit);
+  const allowBurst = createLimiter(db, "ai", config.aiBurstLimit);
 
   /** จองโควตารายวันด้วยคำสั่ง SQL เดียว จึงไม่นับเกินเมื่อกดพร้อมกัน คืนจำนวนที่ใช้ไปแล้ว */
   const reserve = (userId: string, day: string): number => {
@@ -214,9 +216,39 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     );
     if (value.status === "not-food" || value.ingredients.length === 0)
       throw new HttpError(422, "not-food", "ไม่พบอาหารในรูปนี้ ลองถ่ายใหม่หรือกรอกเอง");
+    const dishName = input.dishName ?? value.dishName;
+    const ingredients = value.ingredients.map((i) => toDraft(i.name, i.amountG, i.per100g)!);
+    const aiIngredients: AiScanIngredient[] = ingredients.map((ing) => ({
+      name: ing.name,
+      amount: ing.amount,
+      kcal: scaleNutrients(ing.ref, ing.refAmount, ing.amount).kcal,
+    }));
+    const aiKcal = round(
+      aiIngredients.reduce((sum, ing) => sum + (ing.kcal ?? 0), 0),
+      2,
+    );
+    let scanId: string | null = randomUUID();
+    try {
+      db.insert(aiScans)
+        .values({
+          id: scanId,
+          userId: c.get("user").id,
+          createdAt: Date.now(),
+          model: config.ai!.model,
+          hadDishHint: Boolean(input.dishName),
+          aiDishName: dishName,
+          aiIngredients,
+          aiKcal,
+        })
+        .run();
+    } catch (e) {
+      console.warn("[ai] บันทึก ai_scans ไม่สำเร็จ:", e);
+      scanId = null;
+    }
     const result: AnalyzeResult = {
-      dishName: input.dishName ?? value.dishName,
-      ingredients: value.ingredients.map((i) => toDraft(i.name, i.amountG, i.per100g)!),
+      scanId,
+      dishName,
+      ingredients,
       quotaRemaining: config.aiDailyLimit - used,
     };
     return c.json(result);

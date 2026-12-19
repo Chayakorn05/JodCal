@@ -37,11 +37,19 @@ export const MEAL_TYPES = {
 } as const;
 export type MealType = keyof typeof MEAL_TYPES;
 
-export const INGREDIENT_SOURCES = ["food-catalog", "ai-estimate", "manual"] as const;
+export const REMINDER_MEALS = [
+  { mealType: "breakfast", label: "มื้อเช้า", defaultTime: "07:00" },
+  { mealType: "lunch", label: "มื้อกลางวัน", defaultTime: "12:00" },
+  { mealType: "dinner", label: "มื้อเย็น", defaultTime: "18:00" },
+] as const;
+export type ReminderMealType = (typeof REMINDER_MEALS)[number]["mealType"];
+
+export const INGREDIENT_SOURCES = ["food-catalog", "barcode", "ai-estimate", "manual"] as const;
 export type IngredientSource = (typeof INGREDIENT_SOURCES)[number];
 
 export const SOURCE_LABELS: Record<IngredientSource, string> = {
   "food-catalog": "ฐานข้อมูล",
+  barcode: "บาร์โค้ด",
   "ai-estimate": "AI ประมาณ",
   manual: "กรอกเอง",
 };

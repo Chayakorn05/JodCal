@@ -41,6 +41,7 @@ npm run dev
 | `npm run typecheck` | ตรวจ type |
 | `npm run build` แล้ว `npm start` | build หน้าเว็บ แล้วให้ API เสิร์ฟจาก `dist/` |
 | `npm run backup` | สำรองฐานข้อมูลและรูปอาหาร (ดู [DEPLOY.md](DEPLOY.md)) |
+| `npm run scan-stats -- --days 30` | สรุปว่าผู้ใช้แก้ผลสแกน AI มากแค่ไหน |
 | `npm run db:generate` | สร้างไฟล์ migration หลังแก้ `src/server/db/schema.ts` |
 | `node scripts/make-icons.mjs` | สร้างไอคอน PNG ใน `public/` ใหม่ หลังแก้ `public/icon.svg` |
 
