@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { fileURLToPath } from "node:url";
-import { FOOD_SEED, SEED_SOURCE } from "./foods-seed";
+import { FOOD_SEED, seedSourceNote } from "./foods-seed";
 import * as schema from "./schema";
 
 const migrationsFolder = fileURLToPath(new URL("../../../drizzle", import.meta.url));
@@ -27,7 +27,7 @@ export function openDb(file: string) {
         fatG,
         servingLabel: serving?.[0] ?? null,
         servingG: serving?.[1] ?? null,
-        sourceNote: SEED_SOURCE,
+        sourceNote: seedSourceNote(i),
       })),
     )
     // รายการเริ่มต้นอัปเดตตามโค้ดทุกครั้งที่เปิดระบบ
