@@ -338,10 +338,14 @@ describe("GET /api/foods/barcode/:code", () => {
         }),
     );
 
+    // รอให้คำขอของ a เป็นผู้เริ่มก่อน ไม่งั้นบน Postgres จริง b อาจถึงก่อนและโดนหักโควตาแทน
     const p1 = call("GET", `/foods/barcode/${CODE_EAN13}`);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const p2 = call("GET", `/foods/barcode/${CODE_EAN13}`);
     const p3 = other("GET", `/foods/barcode/${CODE_EAN13}`);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // ให้อีกสองคำขอเข้ามารอผลเดียวกันก่อนที่ต้นทางจะตอบ
+    await new Promise((r) => setTimeout(r, 100));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     resolveFetch(offFound({ product_name: "สินค้า 1", nutriments: { "energy-kcal_100g": 100 } }));
     const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
     expect([r1.status, r2.status, r3.status]).toEqual([200, 200, 200]);
