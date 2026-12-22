@@ -177,7 +177,7 @@
 }
 .ring-fill {
   fill: none;
-  stroke: var(--brand);
+  stroke: var(--brand-bright);
   stroke-linecap: round;
   transition: stroke-dashoffset 0.55s var(--ease), stroke 0.25s ease, opacity 0.2s ease;
 }

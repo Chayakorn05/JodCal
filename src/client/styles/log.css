@@ -409,6 +409,13 @@
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
+/* เว้นขอบบนเมื่อเลื่อนไปที่ช่องค้นหา */
+.builder-card .field {
+  scroll-margin-top: 16px;
+}
+.builder-hint {
+  font-size: 0.88rem;
+}
 .builder-save {
   width: 100%;
 }
