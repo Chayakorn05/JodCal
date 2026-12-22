@@ -29,9 +29,12 @@ export function Auth({ onDone }: { onDone: (me: Me) => void }) {
   };
 
   return (
-    <main className="auth">
-      <h1>JodCal</h1>
-      <p className="muted">บันทึกอาหาร ออกกำลังกาย และน้ำหนักในที่เดียว</p>
+    <main className="auth auth-center">
+      <div className="auth-brand">
+        <img src="/icon.svg" alt="" className="auth-logo" width={72} height={72} />
+        <h1>JodCal</h1>
+        <p className="muted">บันทึกอาหาร ออกกำลังกาย และน้ำหนักในที่เดียว</p>
+      </div>
       <form className="card" onSubmit={submit}>
         <h2>{mode === "login" ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}</h2>
         {mode === "register" && (
@@ -58,10 +61,10 @@ export function Auth({ onDone }: { onDone: (me: Me) => void }) {
           </Field>
         )}
         <Notice>{error}</Notice>
-        <button className="primary" disabled={busy}>
+        <button className="primary auth-submit" disabled={busy}>
           {mode === "login" ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}
         </button>
-        <button type="button" className="link" onClick={() => (setMode(mode === "login" ? "register" : "login"), setError(""))}>
+        <button type="button" className="link auth-switch" onClick={() => (setMode(mode === "login" ? "register" : "login"), setError(""))}>
           {mode === "login" ? "ยังไม่มีบัญชี? สมัครสมาชิก" : "มีบัญชีแล้ว? เข้าสู่ระบบ"}
         </button>
       </form>

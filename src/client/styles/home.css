@@ -1,0 +1,457 @@
+/* หน้าแรก */
+.head-title {
+  min-width: 0;
+}
+.head-greet {
+  color: var(--text-2);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.streak {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  padding: 5px 12px;
+}
+
+/* แถบเลือกวันรายสัปดาห์ */
+.week-strip {
+  background: var(--surface);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.week-range {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: center;
+  min-width: 0;
+}
+.week-nav-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.week-arrow {
+  background: var(--sunken);
+  color: var(--text);
+}
+.week-cal {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  background: var(--sunken);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+}
+.week-cal:focus-within {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.week-cal input[type="date"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.week-cal input[type="date"]::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.week-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.week-day {
+  min-width: 0;
+  min-height: 58px;
+  padding: 6px 2px;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text);
+  flex-direction: column;
+  gap: 2px;
+}
+.week-day.today {
+  color: var(--brand-text);
+  background: var(--brand-soft);
+}
+.week-day.selected {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+.week-day:disabled {
+  opacity: 0.35;
+}
+.week-dow {
+  font-size: 0.78rem;
+  line-height: 1.2;
+  color: var(--text-2);
+}
+.week-day.today .week-dow {
+  color: var(--brand-text);
+}
+.week-day.selected .week-dow {
+  color: var(--brand-ink);
+  opacity: 0.85;
+}
+.week-num {
+  font-size: 0.96rem;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.week-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+}
+.week-dot.on {
+  background: var(--brand);
+}
+.week-day.selected .week-dot.on {
+  background: var(--brand-ink);
+}
+
+/* เนื้อหาหลักของวัน (ไม่ซ่อนตอนสลับวันเพื่อกันหน้ากระโดด) */
+.home-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: opacity 0.18s ease;
+}
+.home-body.loading {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* การ์ดสรุปพลังงานและสารอาหาร */
+.summary-card {
+  align-items: center;
+  gap: 14px;
+}
+.ring-wrap {
+  position: relative;
+  width: 192px;
+  height: 192px;
+  display: grid;
+  place-items: center;
+}
+.ring-svg {
+  display: block;
+}
+.ring-track {
+  fill: none;
+  stroke: var(--track);
+}
+.ring-fill {
+  fill: none;
+  stroke: var(--brand);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.55s var(--ease), stroke 0.25s ease, opacity 0.2s ease;
+}
+.ring-fill.over {
+  stroke: var(--danger);
+}
+.ring-center {
+  position: absolute;
+  inset: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 2px;
+}
+.ring-num {
+  font-size: 2.7rem;
+  font-weight: 650;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.ring-label {
+  font-size: 0.84rem;
+  color: var(--text-2);
+}
+.ring-label.over {
+  color: var(--danger);
+  font-weight: 600;
+}
+.ring-sub {
+  font-size: 0.92rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.ring-sub strong {
+  color: var(--text);
+}
+.ring-cta {
+  display: flex;
+  justify-content: center;
+}
+
+/* สารอาหารหลัก 3 คอลัมน์ */
+.macro-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.macro-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.macro-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--text-2);
+}
+.macro-over {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+.macro-nums {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.macro-nums strong {
+  font-size: 0.98rem;
+  font-weight: 650;
+}
+.macro-goal {
+  font-size: 0.78rem;
+  color: var(--text-2);
+}
+.macro-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.macro-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.45s var(--ease);
+}
+.macro-col.carb .macro-fill {
+  background: var(--carb);
+}
+.macro-col.protein .macro-fill {
+  background: var(--protein);
+}
+.macro-col.fat .macro-fill {
+  background: var(--fat);
+}
+.sugar-line {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.sugar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sugar);
+  flex: none;
+}
+.summary-card .hint {
+  width: 100%;
+}
+
+/* ส่วนมื้ออาหาร */
+.meals-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.section-head {
+  padding: 2px 2px 0;
+}
+.section-head button,
+.copy-yesterday {
+  background: var(--surface);
+}
+.copy-yesterday {
+  align-self: flex-start;
+}
+.meal-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.meal-card {
+  background: var(--surface);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.meal-card.empty {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.meal-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.meal-kcal {
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.meal-meta {
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ปุ่มไอคอนแก้ไข/ลบในแถวรายการ */
+.item-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.item-act {
+  width: 36px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-2);
+}
+@media (hover: hover) {
+  .item-act:hover:not(:disabled) {
+    background: var(--sunken);
+    color: var(--text);
+    filter: none;
+  }
+  .item-act.danger-act:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+}
+
+/* หัวการ์ดออกกำลังกาย */
+.exercise-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.exercise-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 15px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--brand-soft);
+  color: var(--brand-text);
+}
+
+/* โครงโหลด skeleton */
+.skel {
+  background: var(--sunken);
+  animation: skel-pulse 1.4s ease-in-out infinite;
+}
+.skel-ring {
+  width: 192px;
+  height: 192px;
+  border-radius: 50%;
+  background: transparent;
+  border: 16px solid var(--track);
+}
+.skel-line {
+  height: 16px;
+  border-radius: 8px;
+}
+.skel-line.short {
+  width: 160px;
+}
+.skel-macro {
+  height: 54px;
+  border-radius: 12px;
+}
+.skel-meal {
+  height: 72px;
+  animation: skel-pulse 1.4s ease-in-out infinite;
+}
+@keyframes skel-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* แก้ไขในแถว */
+.list li.edit-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.edit-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.edit-fields select {
+  flex: 1;
+  min-width: 0;
+}
+.edit-fields input {
+  width: 88px;
+  flex: none;
+  text-align: right;
+}

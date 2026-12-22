@@ -24,24 +24,44 @@ import {
   unsubscribePushBestEffort,
   type PushSupportState,
 } from "../push";
-import { confirmAction, Field, Notice, Num, useAction } from "../ui";
+import { confirmAction, Field, Icon, Notice, Num, Sheet, useAction, type IconName } from "../ui";
+
+type AccountSheet = "profile" | "goal" | "reminders" | "password" | "delete" | null;
+
+const SHEET_TITLES: Record<Exclude<AccountSheet, null>, string> = {
+  profile: "ข้อมูลร่างกาย",
+  goal: "เป้าหมายพลังงาน",
+  reminders: "แจ้งเตือนมื้ออาหาร",
+  password: "รหัสผ่าน",
+  delete: "ลบบัญชี",
+};
 
 export function Account() {
-  return (
-    <>
-      <ProfileForm />
-      <GoalForm />
-      <MealRemindersCard />
-      <PasswordForm />
-      <AccountCard />
-      <DeleteAccountForm />
-    </>
-  );
-}
-
-function AccountCard() {
   const { me, setMe } = useApp();
+  const [sheet, setSheet] = useState<AccountSheet>(null);
   const { busy, error, run } = useAction();
+
+  // โหลดสถานะแจ้งเตือนไว้ระดับหน้า เพื่อให้ค่าบนแถวอัปเดตทันทีหลังบันทึกในแผง
+  const { data: pushSettings, error: pushLoadError } = useData(() => api<PushSettingsDto>("GET", "/push/settings"), []);
+  const [savedReminders, setSavedReminders] = useState<MealReminderDto[]>(() =>
+    REMINDER_MEALS.map((m) => ({ mealType: m.mealType, time: m.defaultTime, enabled: false })),
+  );
+  const [device, setDevice] = useState<PushSupportState>({ supported: true, permission: "default", subscribed: false });
+
+  useEffect(() => {
+    if (pushSettings) setSavedReminders(pushSettings.reminders);
+  }, [pushSettings]);
+
+  useEffect(() => {
+    let live = true;
+    readDevicePushState(pushSettings?.publicKey).then(
+      (s) => live && setDevice(s),
+      () => live && setDevice((prev) => ({ ...prev, subscribed: false })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [pushSettings?.publicKey]);
 
   const exportData = () =>
     run(async () => {
@@ -76,25 +96,129 @@ function AccountCard() {
       setMe(null);
     });
 
+  const initial = Array.from(me.name.trim())[0]?.toUpperCase() || "?";
+  const bodySummary =
+    me.heightCm != null && me.age != null
+      ? `${me.heightCm} ซม. · ${me.age} ปี`
+      : me.heightCm != null
+        ? `${me.heightCm} ซม.`
+        : me.age != null
+          ? `${me.age} ปี`
+          : "ยังไม่ได้กรอก";
+  const goalSummary = me.goal ? `${fmt(me.goal.kcal)} kcal ต่อวัน` : "ยังไม่ได้ตั้งเป้าหมาย";
+  const enabledCount = savedReminders.filter((r) => r.enabled).length;
+  const reminderSummary = !device.supported
+    ? "ไม่รองรับบนเครื่องนี้"
+    : device.permission === "denied"
+      ? "ถูกปิดสิทธิ์บนเครื่องนี้"
+      : enabledCount === 0
+        ? "ปิดอยู่"
+        : device.subscribed
+          ? `เปิด ${enabledCount} มื้อ`
+          : `ตั้งเวลา ${enabledCount} มื้อ · เครื่องนี้ยังไม่เปิดรับ`;
+
+  const closeSheet = () => setSheet(null);
+
   return (
-    <section className="card">
-      <h2>บัญชี</h2>
-      <p className="muted">{me.email}</p>
+    <>
+      <header className="page-head">
+        <h1>บัญชี</h1>
+      </header>
+
+      <section className="card profile-card">
+        <div className="profile-avatar" aria-hidden="true">
+          {initial}
+        </div>
+        <div className="profile-info">
+          <strong className="profile-name">{me.name}</strong>
+          <span className="muted profile-email">{me.email}</span>
+        </div>
+      </section>
+
+      <section className="card menu-card">
+        <MenuRow icon="user" title="ข้อมูลร่างกาย" detail={bodySummary} onClick={() => setSheet("profile")} />
+        <MenuRow icon="target" title="เป้าหมายพลังงาน" detail={goalSummary} onClick={() => setSheet("goal")} />
+        <MenuRow icon="bell" title="แจ้งเตือนมื้ออาหาร" detail={reminderSummary} onClick={() => setSheet("reminders")} />
+        <MenuRow icon="lock" title="รหัสผ่าน" detail="เปลี่ยนรหัสผ่าน" onClick={() => setSheet("password")} />
+        <MenuRow
+          icon="download"
+          title="ดาวน์โหลดข้อมูล"
+          detail={busy ? "กำลังเตรียมไฟล์…" : "ไฟล์ JSON · ไม่รวมไฟล์รูป"}
+          disabled={busy}
+          onClick={exportData}
+        />
+      </section>
+      <p className="hint account-export-hint">ไฟล์ที่ดาวน์โหลดเป็น JSON มีโปรไฟล์ น้ำหนัก มื้ออาหาร ออกกำลังกาย และอาหารของฉัน ไม่รวมไฟล์รูป</p>
+
       <Notice>{error}</Notice>
-      <div className="actions">
-        <button type="button" className="button" disabled={busy} onClick={exportData}>
-          ดาวน์โหลดข้อมูลของฉัน
-        </button>
-        <button type="button" className="button" disabled={busy} onClick={logout}>
-          ออกจากระบบ
-        </button>
-      </div>
-      <p className="hint">ไฟล์ที่ดาวน์โหลดเป็น JSON มีโปรไฟล์ น้ำหนัก มื้ออาหาร ออกกำลังกาย และอาหารของฉัน ไม่รวมไฟล์รูป</p>
-    </section>
+
+      <button type="button" className="logout-btn" disabled={busy} onClick={logout}>
+        <Icon name="logout" size={20} />
+        ออกจากระบบ
+      </button>
+
+      <section className="card menu-card">
+        <MenuRow
+          icon="trash"
+          title="ลบบัญชี"
+          detail="ลบข้อมูลและรูปภาพทั้งหมดถาวร"
+          danger
+          onClick={() => setSheet("delete")}
+        />
+      </section>
+
+      <Sheet open={sheet !== null} title={sheet ? SHEET_TITLES[sheet] : ""} onClose={closeSheet}>
+        {sheet === "profile" && <ProfileForm onNavigate={closeSheet} />}
+        {sheet === "goal" && <GoalForm />}
+        {sheet === "reminders" && (
+          <MealRemindersForm
+            settings={pushSettings}
+            loadError={pushLoadError}
+            savedReminders={savedReminders}
+            onSaved={setSavedReminders}
+            device={device}
+            setDevice={setDevice}
+          />
+        )}
+        {sheet === "password" && <PasswordForm onCancel={closeSheet} />}
+        {sheet === "delete" && <DeleteAccountForm onCancel={closeSheet} />}
+      </Sheet>
+    </>
   );
 }
 
-function ProfileForm() {
+function MenuRow({
+  icon,
+  title,
+  detail,
+  danger = false,
+  disabled = false,
+  onClick,
+}: {
+  icon: IconName;
+  title: string;
+  detail: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className={`menu-row${danger ? " is-danger" : ""}`} disabled={disabled} onClick={onClick}>
+      <span className="menu-icon" aria-hidden="true">
+        <Icon name={icon} size={20} />
+      </span>
+      <span className="menu-text">
+        <span className="menu-title">{title}</span>
+        <span className="menu-detail">{detail}</span>
+      </span>
+      <span className="menu-chevron" aria-hidden="true">
+        <Icon name="chevronRight" size={20} />
+      </span>
+    </button>
+  );
+}
+
+function ProfileForm({ onNavigate }: { onNavigate: () => void }) {
   const { me, setMe } = useApp();
   const [name, setName] = useState(me.name);
   const [sex, setSex] = useState<Sex | "">(me.sex ?? "");
@@ -115,12 +239,11 @@ function ProfileForm() {
   };
 
   return (
-    <section className="card">
-      <h2>โปรไฟล์</h2>
+    <div className="stack">
       <Field label="ชื่อ">
         <input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
       </Field>
-      <div className="cols three">
+      <div className="cols three account-metrics">
         <Field label="เพศ">
           <select value={sex} onChange={(e) => setSex(e.target.value as Sex)}>
             <option value="" disabled>
@@ -139,14 +262,17 @@ function ProfileForm() {
       </div>
       <p className="hint">
         น้ำหนักปัจจุบัน {me.weightKg != null ? `${me.weightKg} กก.` : "ยังไม่มี"}
-        {me.bmi != null && ` · BMI ${me.bmi}`} — บันทึกน้ำหนักได้ที่หน้า <a href="#/progress">ความคืบหน้า</a>
+        {me.bmi != null && ` · BMI ${me.bmi}`} — บันทึกน้ำหนักได้ที่หน้า{" "}
+        <a href="#/progress" onClick={onNavigate}>
+          ความคืบหน้า
+        </a>
       </p>
       <Notice>{error}</Notice>
       {saved && <Notice kind="ok">บันทึกโปรไฟล์แล้ว</Notice>}
-      <button className="primary" disabled={busy} onClick={save}>
+      <button type="button" className="primary" disabled={busy} onClick={save}>
         บันทึกโปรไฟล์
       </button>
-    </section>
+    </div>
   );
 }
 
@@ -189,8 +315,7 @@ function GoalForm() {
   };
 
   return (
-    <section className="card">
-      <h2>เป้าหมายพลังงาน</h2>
+    <div className="stack">
       {me.goal ? (
         <p className="totals">
           เป้าหมายปัจจุบัน <strong>{fmt(me.goal.kcal)} kcal</strong> · คาร์บ {fmt(me.goal.carbG)} · โปรตีน {fmt(me.goal.proteinG)} · ไขมัน {fmt(me.goal.fatG)} g
@@ -201,7 +326,12 @@ function GoalForm() {
       {stale != null && (
         <Notice kind="info">
           โปรไฟล์ของคุณเปลี่ยนไปตั้งแต่ตั้งเป้าหมาย ค่าประมาณใหม่คือ {fmt(stale)} kcal{" "}
-          <button className="link" disabled={busy} onClick={() => (setMode(s!.mode), setActivity(s!.activity), setTarget(s!.targetWeightKg), setSource("suggested"), save(true))}>
+          <button
+            type="button"
+            className="link account-inline-btn"
+            disabled={busy}
+            onClick={() => (setMode(s!.mode), setActivity(s!.activity), setTarget(s!.targetWeightKg), setSource("suggested"), save(true))}
+          >
             ใช้ค่าประมาณใหม่
           </button>
         </Notice>
@@ -231,11 +361,11 @@ function GoalForm() {
         <Num value={targetWeightKg} min={20} max={500} onChange={setTarget} />
       </Field>
 
-      <div className="segmented" role="radiogroup" aria-label="ที่มาของเป้าหมาย">
-        <button role="radio" aria-checked={source === "suggested"} onClick={() => setSource("suggested")}>
+      <div className="segmented account-seg" role="radiogroup" aria-label="ที่มาของเป้าหมาย">
+        <button type="button" role="radio" aria-checked={source === "suggested"} onClick={() => setSource("suggested")}>
           ใช้ค่าที่ระบบแนะนำ
         </button>
-        <button role="radio" aria-checked={source === "custom"} onClick={() => setSource("custom")}>
+        <button type="button" role="radio" aria-checked={source === "custom"} onClick={() => setSource("custom")}>
           กรอกเอง
         </button>
       </div>
@@ -261,21 +391,35 @@ function GoalForm() {
       )}
       <Notice>{error}</Notice>
       {saved && <Notice kind="ok">บันทึกเป้าหมายแล้ว</Notice>}
-      <button className="primary" disabled={busy || (source === "suggested" && !suggestion?.ok)} onClick={() => save()}>
+      <button type="button" className="primary" disabled={busy || (source === "suggested" && !suggestion?.ok)} onClick={() => save()}>
         บันทึกเป้าหมาย
       </button>
-    </section>
+    </div>
   );
 }
 
-function MealRemindersCard() {
-  const { data: settings, error: loadError } = useData(() => api<PushSettingsDto>("GET", "/push/settings"), []);
-  const [reminders, setReminders] = useState<MealReminderDto[]>(() =>
-    REMINDER_MEALS.map((m) => ({ mealType: m.mealType, time: m.defaultTime, enabled: false })),
-  );
-  const [device, setDevice] = useState<PushSupportState>({ supported: true, permission: "default", subscribed: false });
+function MealRemindersForm({
+  settings,
+  loadError,
+  savedReminders,
+  onSaved,
+  device,
+  setDevice,
+}: {
+  settings: PushSettingsDto | undefined;
+  loadError: string | undefined;
+  savedReminders: MealReminderDto[];
+  onSaved: (next: MealReminderDto[]) => void;
+  device: PushSupportState;
+  setDevice: (s: PushSupportState) => void;
+}) {
+  const [reminders, setReminders] = useState<MealReminderDto[]>(savedReminders);
   const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "info"; text: string } | null>(null);
   const { busy, error, setError, run } = useAction();
+
+  useEffect(() => {
+    setReminders(savedReminders);
+  }, [savedReminders]);
 
   const browserTimeZone = (() => {
     try {
@@ -285,21 +429,6 @@ function MealRemindersCard() {
       return "Asia/Bangkok";
     }
   })();
-
-  useEffect(() => {
-    if (settings) setReminders(settings.reminders);
-  }, [settings]);
-
-  useEffect(() => {
-    let live = true;
-    readDevicePushState(settings?.publicKey).then(
-      (s) => live && setDevice(s),
-      () => live && setDevice((prev) => ({ ...prev, subscribed: false })),
-    );
-    return () => {
-      live = false;
-    };
-  }, [settings?.publicKey]);
 
   const toggleDevice = () => {
     setStatusMsg(null);
@@ -338,6 +467,7 @@ function MealRemindersCard() {
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       const updated = await api<PushSettingsDto>("PUT", "/push/reminders", parsed.data);
       setReminders(updated.reminders);
+      onSaved(updated.reminders);
       // ตั้งเวลาอย่างเดียวไม่พอ ต้องมีเครื่องที่เปิดรับด้วย
       if (updated.reminders.some((r) => r.enabled) && !device.subscribed)
         setStatusMsg({ kind: "info", text: 'บันทึกเวลาแล้ว แต่เครื่องนี้ยังไม่เปิดรับ กด "เปิดบนเครื่องนี้" ถ้าต้องการให้เตือนที่นี่' });
@@ -349,8 +479,7 @@ function MealRemindersCard() {
     setReminders((prev) => prev.map((r) => (r.mealType === mealType ? { ...r, ...patch } : r)));
 
   return (
-    <section className="card">
-      <h2>แจ้งเตือนมื้ออาหาร</h2>
+    <div className="stack">
       {loadError && <Notice>{loadError}</Notice>}
       {!device.supported && <Notice kind="info">{UNSUPPORTED_PUSH_MESSAGE}</Notice>}
       {device.supported && device.permission === "denied" && <Notice>{DENIED_PUSH_MESSAGE}</Notice>}
@@ -362,13 +491,13 @@ function MealRemindersCard() {
         <div className="row-actions">
           <button
             type="button"
-            className="button small"
+            className="button small reminder-btn"
             disabled={busy || !settings || !device.supported || device.permission === "denied"}
             onClick={toggleDevice}
           >
             {device.subscribed ? "ปิดบนเครื่องนี้" : "เปิดบนเครื่องนี้"}
           </button>
-          <button type="button" className="button small" disabled={busy || !settings} onClick={sendTest}>
+          <button type="button" className="button small reminder-btn" disabled={busy || !settings} onClick={sendTest}>
             ส่งทดสอบ
           </button>
         </div>
@@ -417,12 +546,11 @@ function MealRemindersCard() {
       <button type="button" className="primary" disabled={busy || !settings} onClick={save}>
         บันทึกการแจ้งเตือน
       </button>
-    </section>
+    </div>
   );
 }
 
-function PasswordForm() {
-  const [open, setOpen] = useState(false);
+function PasswordForm({ onCancel }: { onCancel: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [saved, setSaved] = useState(false);
@@ -438,54 +566,40 @@ function PasswordForm() {
     if (ok) {
       setCurrent("");
       setNext("");
-      setOpen(false);
     }
     setSaved(ok);
   };
 
   return (
-    <section className="card">
-      <div className="row-between reminder-device">
-        <h2>รหัสผ่าน</h2>
-        {!open && (
-          <button className="button small" onClick={() => (setOpen(true), setSaved(false))}>
-            เปลี่ยนรหัสผ่าน
-          </button>
-        )}
-      </div>
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <Field label="รหัสผ่านปัจจุบัน">
+        <input type="password" value={current} maxLength={128} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
+      </Field>
+      <Field label="รหัสผ่านใหม่ (8 ตัวขึ้นไป)">
+        <input type="password" value={next} maxLength={128} autoComplete="new-password" onChange={(e) => setNext(e.target.value)} />
+      </Field>
+      <Notice>{error}</Notice>
       {saved && <Notice kind="ok">เปลี่ยนรหัสผ่านแล้ว อุปกรณ์อื่นที่เคยเข้าสู่ระบบไว้จะต้องเข้าสู่ระบบใหม่</Notice>}
-      {open && (
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
-        >
-          <Field label="รหัสผ่านปัจจุบัน">
-            <input type="password" value={current} maxLength={128} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
-          </Field>
-          <Field label="รหัสผ่านใหม่ (8 ตัวขึ้นไป)">
-            <input type="password" value={next} maxLength={128} autoComplete="new-password" onChange={(e) => setNext(e.target.value)} />
-          </Field>
-          <Notice>{error}</Notice>
-          <div className="actions">
-            <button type="button" className="button" onClick={() => setOpen(false)}>
-              ยกเลิก
-            </button>
-            <button className="primary" disabled={busy}>
-              บันทึกรหัสผ่านใหม่
-            </button>
-          </div>
-        </form>
-      )}
-    </section>
+      <div className="actions">
+        <button type="button" className="button" onClick={onCancel}>
+          ยกเลิก
+        </button>
+        <button className="primary" disabled={busy}>
+          บันทึกรหัสผ่านใหม่
+        </button>
+      </div>
+    </form>
   );
 }
 
-function DeleteAccountForm() {
+function DeleteAccountForm({ onCancel }: { onCancel: () => void }) {
   const { setMe } = useApp();
-  const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
   const { busy, error, setError, run } = useAction();
 
@@ -504,38 +618,26 @@ function DeleteAccountForm() {
     });
 
   return (
-    <section className="card">
-      <div className="row-between reminder-device">
-        <h2>ลบบัญชี</h2>
-        {!open && (
-          <button type="button" className="button small danger" onClick={() => (setOpen(true), setError(""))}>
-            ลบบัญชี
-          </button>
-        )}
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <p className="hint">ข้อมูลทั้งหมดรวมถึงมื้ออาหาร น้ำหนัก ออกกำลังกาย อาหารของฉัน และรูปภาพจะถูกลบถาวรและกู้คืนไม่ได้</p>
+      <Field label="รหัสผ่านปัจจุบัน">
+        <input type="password" value={password} maxLength={128} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} />
+      </Field>
+      <Notice>{error}</Notice>
+      <div className="actions">
+        <button type="button" className="button" onClick={() => (setPassword(""), setError(""), onCancel())}>
+          ยกเลิก
+        </button>
+        <button className="primary danger-fill" disabled={busy}>
+          ยืนยันลบบัญชี
+        </button>
       </div>
-      {open && (
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          <p className="hint">ข้อมูลทั้งหมดรวมถึงมื้ออาหาร น้ำหนัก ออกกำลังกาย อาหารของฉัน และรูปภาพจะถูกลบถาวรและกู้คืนไม่ได้</p>
-          <Field label="รหัสผ่านปัจจุบัน">
-            <input type="password" value={password} maxLength={128} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} />
-          </Field>
-          <Notice>{error}</Notice>
-          <div className="actions">
-            <button type="button" className="button" onClick={() => (setOpen(false), setPassword(""), setError(""))}>
-              ยกเลิก
-            </button>
-            <button className="primary danger-fill" disabled={busy}>
-              ยืนยันลบบัญชี
-            </button>
-          </div>
-        </form>
-      )}
-    </section>
+    </form>
   );
 }
