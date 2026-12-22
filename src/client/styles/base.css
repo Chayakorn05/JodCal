@@ -1,0 +1,662 @@
+/* โทนสีแบบ "สดใส": พื้นเขียวอ่อนมาก การ์ดขาว ไม่มีเส้นกรอบ ใช้สีเฉพาะจุดที่มีความหมาย */
+:root {
+  color-scheme: light;
+  --bg: #f1f6f3;
+  --surface: #ffffff;
+  --sunken: #eef4f1;
+  --line: #dfe9e4;
+  --text: #12241d;
+  --text-2: #51645b;
+  --brand: #0b7f57;
+  --brand-ink: #ffffff;
+  --brand-soft: #dcf2e8;
+  --brand-text: #0a6444;
+  --danger: #b5332b;
+  --danger-soft: #fdeae8;
+  --info-soft: #e5effc;
+  --warm-soft: #ffe9d2;
+  --warm-text: #7a3d05;
+  --track: #e0ece6;
+  --carb: #ef9d1a;
+  --protein: #e0574f;
+  --fat: #4b7be5;
+  --sugar: #c25fa5;
+  --meal-breakfast: #fff0d1;
+  --meal-breakfast-ink: #855600;
+  --meal-lunch: #dcf2e8;
+  --meal-lunch-ink: #0a6444;
+  --meal-dinner: #e3e8fd;
+  --meal-dinner-ink: #3346a0;
+  --meal-snack: #fde3ea;
+  --meal-snack-ink: #94274d;
+  --shadow: 0 1px 2px rgb(18 60 42 / 0.05), 0 6px 20px rgb(18 60 42 / 0.05);
+  --shadow-up: 0 -8px 32px rgb(18 60 42 / 0.16);
+  --radius: 24px;
+  --radius-m: 16px;
+  --radius-s: 12px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0d1512;
+    --surface: #16211c;
+    --sunken: #1e2b25;
+    --line: #2a3932;
+    --text: #edf5f1;
+    --text-2: #a6b8af;
+    --brand: #3ecb95;
+    --brand-ink: #04261a;
+    --brand-soft: #14382a;
+    --brand-text: #7fe3bb;
+    --danger: #ff9389;
+    --danger-soft: #3d1d1b;
+    --info-soft: #1a2a42;
+    --warm-soft: #40290f;
+    --warm-text: #ffc98c;
+    --track: #26352e;
+    --carb: #f5b544;
+    --protein: #f27e76;
+    --fat: #7da2f5;
+    --sugar: #e08cc6;
+    --meal-breakfast: #3b2d0f;
+    --meal-breakfast-ink: #ffd27a;
+    --meal-lunch: #14382a;
+    --meal-lunch-ink: #7fe3bb;
+    --meal-dinner: #222b52;
+    --meal-dinner-ink: #b4c1ff;
+    --meal-snack: #43202d;
+    --meal-snack-ink: #ffb0c8;
+    --shadow: none;
+    --shadow-up: 0 -8px 32px rgb(0 0 0 / 0.5);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.55 "Anuphan Variable", "Noto Sans Thai", "Leelawadee UI", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+#root {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: env(safe-area-inset-top) 16px calc(112px + env(safe-area-inset-bottom));
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 1.6rem;
+  line-height: 1.25;
+  font-weight: 650;
+}
+h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+strong {
+  font-weight: 600;
+}
+a {
+  color: var(--brand-text);
+}
+.muted,
+.hint {
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+.hint {
+  font-size: 0.84rem;
+}
+.splash {
+  text-align: center;
+  padding-top: 30vh;
+  color: var(--text-2);
+}
+
+/* หัวของแต่ละหน้า */
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 2px 14px;
+}
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+main > * {
+  animation: rise 0.35s var(--ease) backwards;
+}
+main > :nth-child(2) {
+  animation-delay: 0.04s;
+}
+main > :nth-child(3) {
+  animation-delay: 0.08s;
+}
+main > :nth-child(n + 4) {
+  animation-delay: 0.12s;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.card {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ฟอร์ม */
+input,
+select,
+button,
+.button {
+  font: inherit;
+  color: inherit;
+}
+input,
+select {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  background: var(--sunken);
+  border: 1.5px solid transparent;
+  border-radius: 14px;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+input::placeholder {
+  color: var(--text-2);
+}
+input:focus-visible,
+select:focus-visible {
+  outline: none;
+  border-color: var(--brand);
+  background: var(--surface);
+}
+button:focus-visible,
+a:focus-visible,
+label:focus-within:has(input[type="file"]) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+input[readonly] {
+  background: transparent;
+  padding-left: 0;
+  font-weight: 600;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.field > span {
+  font-size: 0.88rem;
+  color: var(--text-2);
+}
+.cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.cols > * {
+  min-width: 0;
+}
+.cols.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.cols.four {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+button,
+.button {
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--sunken);
+  font-weight: 550;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.15s var(--ease), background-color 0.15s, filter 0.15s;
+}
+button:active:not(:disabled),
+.button:active {
+  transform: scale(0.97);
+}
+@media (hover: hover) {
+  button:hover:not(:disabled),
+  .button:hover {
+    filter: brightness(0.97);
+  }
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.primary {
+  background: var(--brand);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+.soft {
+  background: var(--brand-soft);
+  color: var(--brand-text);
+}
+.small {
+  min-height: 40px;
+  padding: 6px 14px;
+  font-size: 0.92rem;
+  border-radius: 12px;
+}
+.link {
+  min-height: 40px;
+  padding: 4px 8px;
+  background: none;
+  color: var(--brand-text);
+}
+.danger {
+  color: var(--danger);
+}
+.danger-fill {
+  background: var(--danger);
+  color: var(--surface);
+}
+.icon {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  flex: none;
+}
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.actions > * {
+  flex: 1;
+}
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: var(--track);
+  border-radius: 16px;
+}
+.segmented button {
+  background: transparent;
+  min-height: 42px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.segmented [aria-selected="true"],
+.segmented [aria-checked="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+.tag,
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--text-2);
+}
+.pill.warm {
+  background: var(--warm-soft);
+  color: var(--warm-text);
+}
+.notice {
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 0.92rem;
+}
+.notice.error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.notice.info {
+  background: var(--info-soft);
+}
+.notice.ok,
+.totals {
+  background: var(--brand-soft);
+  color: var(--brand-text);
+}
+.totals {
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 0.92rem;
+}
+
+/* รายการ */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.list li:first-child {
+  border-top: 0;
+}
+.list .grow {
+  display: flex;
+  flex-direction: column;
+}
+.list strong {
+  overflow-wrap: anywhere;
+}
+.thumb {
+  width: 52px;
+  height: 52px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 16px;
+  background: transparent;
+  overflow: hidden;
+  flex: none;
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* วงไอคอนสีประจำมื้อ ใช้แทนรูปเมื่อมื้อนั้นไม่มีรูป */
+.meal-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 15px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--sunken);
+  color: var(--text-2);
+}
+.meal-icon.breakfast {
+  background: var(--meal-breakfast);
+  color: var(--meal-breakfast-ink);
+}
+.meal-icon.lunch {
+  background: var(--meal-lunch);
+  color: var(--meal-lunch-ink);
+}
+.meal-icon.dinner {
+  background: var(--meal-dinner);
+  color: var(--meal-dinner-ink);
+}
+.meal-icon.snack {
+  background: var(--meal-snack);
+  color: var(--meal-snack-ink);
+}
+.icon-svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* เมนูล่าง */
+.tabs {
+  position: fixed;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--surface);
+  box-shadow: 0 -1px 0 var(--line);
+  padding: 0 8px env(safe-area-inset-bottom);
+}
+.tabs > div {
+  max-width: 560px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+}
+.tabs a,
+.tabs button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  padding: 8px 2px;
+  border-radius: 14px;
+  background: none;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tabs a[aria-current="page"] {
+  color: var(--brand-text);
+  font-weight: 650;
+}
+.tabs .tab-add {
+  justify-self: center;
+  width: 58px;
+  height: 58px;
+  min-height: 58px;
+  margin-top: -22px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--brand-ink);
+  box-shadow: 0 0 0 5px var(--surface), 0 8px 18px rgb(11 127 87 / 0.28);
+}
+
+/* กล่องโต้ตอบ */
+dialog {
+  color: var(--text);
+  background: var(--surface);
+  border: 0;
+  padding: 0;
+}
+dialog::backdrop {
+  background: rgb(6 22 15 / 0.5);
+}
+dialog[open]::backdrop {
+  animation: fade 0.2s ease;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+dialog.sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 88dvh;
+  margin: auto auto 0;
+  border-radius: 28px 28px 0 0;
+  box-shadow: var(--shadow-up);
+  overflow-y: auto;
+}
+dialog.sheet[open] {
+  animation: sheet-in 0.32s var(--ease);
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(40%);
+    opacity: 0;
+  }
+}
+.sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px 18px calc(22px + env(safe-area-inset-bottom));
+}
+.sheet-body::before {
+  content: "";
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  margin: 0 auto;
+}
+/* ทางเลือกในแผงปุ่มบวก */
+.add-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.add-grid > * {
+  min-height: 104px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  text-align: left;
+  padding: 14px;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.add-grid .breakfast {
+  background: var(--meal-breakfast);
+  color: var(--meal-breakfast-ink);
+}
+.add-grid .lunch {
+  background: var(--meal-lunch);
+  color: var(--meal-lunch-ink);
+}
+.add-grid .dinner {
+  background: var(--meal-dinner);
+  color: var(--meal-dinner-ink);
+}
+.add-grid .snack {
+  background: var(--meal-snack);
+  color: var(--meal-snack-ink);
+}
+dialog.confirm {
+  width: min(360px, calc(100vw - 32px));
+  border-radius: var(--radius);
+}
+.confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px;
+}
+.confirm-body .actions {
+  margin-top: 10px;
+}
+dialog.lightbox {
+  width: min(520px, calc(100vw - 24px));
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 18px;
+}
+.lightbox-head strong {
+  overflow-wrap: anywhere;
+}
+.lightbox img {
+  width: 100%;
+  max-height: 75vh;
+  object-fit: contain;
+  display: block;
+  background: var(--bg);
+}
+
+details summary {
+  cursor: pointer;
+  color: var(--brand-text);
+  font-weight: 550;
+  padding: 8px 0;
+}
+
+@media (max-width: 400px) {
+  .cols.four {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

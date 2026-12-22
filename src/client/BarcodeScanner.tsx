@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { normalizeBarcode } from "../shared/barcode";
 import type { BarcodeLookupResult, BarcodeProductDto, DraftIngredient } from "../shared/schemas";
 import { api, errorText } from "./api";
-import { Notice } from "./ui";
+import { Icon, Notice } from "./ui";
 
 interface DetectedBarcode {
   rawValue?: string;
@@ -384,23 +384,31 @@ export function BarcodeScanner({ open, onClose, onResult }: BarcodeScannerProps)
   return (
     <dialog
       ref={dialogRef}
-      className="barcode-dialog"
+      className="sheet barcode-dialog"
+      aria-label="สแกนบาร์โค้ดสินค้า"
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
       onClick={(e) => e.target === dialogRef.current && close()}
     >
-      <div className="barcode-head">
-        <strong>สแกนบาร์โค้ดสินค้า</strong>
-        <button type="button" className="icon" aria-label="ปิดหน้าต่างสแกนบาร์โค้ด" onClick={close}>
-          ×
-        </button>
-      </div>
-      <div className="barcode-body">
+      <div className="sheet-body">
+        <div className="row-between">
+          <h2>สแกนบาร์โค้ดสินค้า</h2>
+          <button type="button" className="icon" aria-label="ปิดหน้าต่างสแกนบาร์โค้ด" onClick={close}>
+            <Icon name="close" />
+          </button>
+        </div>
+
         {cameraActive && cameraStatus !== "error" && (
           <div className="barcode-viewport">
             <video ref={videoRef} playsInline muted autoPlay />
+            <div className="barcode-frame" aria-hidden="true">
+              <span className="bf-tl" />
+              <span className="bf-tr" />
+              <span className="bf-bl" />
+              <span className="bf-br" />
+            </div>
             {cameraStatus === "starting" && <p className="barcode-overlay">กำลังเปิดกล้อง…</p>}
           </div>
         )}
@@ -448,7 +456,7 @@ export function BarcodeScanner({ open, onClose, onResult }: BarcodeScannerProps)
 
         <label className={`button${lookingUp || decodingImage ? " disabled" : ""}`}>
           เลือกรูปบาร์โค้ด
-          <input type="file" accept="image/*" hidden disabled={lookingUp || decodingImage} onChange={pickImage} />
+          <input type="file" accept="image/*" className="visually-hidden" disabled={lookingUp || decodingImage} onChange={pickImage} />
         </label>
 
         <p className="hint">

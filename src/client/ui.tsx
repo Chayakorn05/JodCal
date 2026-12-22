@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import type { MealType } from "../shared/constants";
 import { addDays, relativeThaiDate, localToday } from "../shared/dates";
 import { errorText } from "./api";
 
@@ -110,6 +111,25 @@ const ICONS = {
   chevronRight: "M9 6l6 6-6 6",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   barcode: "M4 6v12M8 6v12M11 6v12M15 6v12M17 6v12M20 6v12",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+  bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
+  run: "M13 5.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0zM5 12l3-4 5 1-3 5 4 2v5M9 15l-2 3H4M13 9l3 3h3",
+  scale: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 11a4 4 0 0 1 8 0zM12 11l1.5-2",
+  calendar: "M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 11h16M8 3.5V8M16 3.5V8",
+  flame: "M12 3c1 4 5 5.500 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.500 1 2 1.500 2C11 8.500 10.500 6 12 3z",
+  sunrise: "M3 18h18M6 18a6 6 0 0 1 12 0M12 4v4M4.500 9.500l2 2M19.500 9.500l-2 2",
+  bowl: "M3 11h18a9 9 0 0 1-6 8v1H9v-1a9 9 0 0 1-6-8zM9 4c-1 1.500 1 2.500 0 4M14 4c-1 1.500 1 2.500 0 4",
+  moon: "M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z",
+  cookie: "M12 3a9 9 0 1 0 9 9 4 4 0 0 1-4.500-4.500A4 4 0 0 1 12 3zM8.500 10v.01M9 15.500v.01M14 14.500v.01",
+  bell: "M6 16V11a6 6 0 0 1 12 0v5l1.500 2h-15zM10 21h4",
+  target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12v.01",
+  lock: "M6 11h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1zM8 11V8a4 4 0 0 1 8 0v3",
+  download: "M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
+  edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4",
+  copy: "M9 9h10v11H9zM5 15V4h10",
+  close: "M6 6l12 12M18 6 6 18",
+  logout: "M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8M10 12h11M17.500 8.500 21 12l-3.500 3.500",
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -118,6 +138,43 @@ export function Icon({ name, size = 22 }: { name: IconName; size?: number }) {
     <svg className="icon-svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
       <path d={ICONS[name]} />
     </svg>
+  );
+}
+
+/** ไอคอนประจำมื้อ ใช้คู่กับคลาส .meal-icon.<มื้อ> */
+export const MEAL_ICONS: Record<MealType, IconName> = { breakfast: "sunrise", lunch: "bowl", dinner: "moon", snack: "cookie" };
+
+export function MealIcon({ type }: { type: MealType }) {
+  return (
+    <span className={`meal-icon ${type}`}>
+      <Icon name={MEAL_ICONS[type]} />
+    </span>
+  );
+}
+
+/** แผงเลื่อนขึ้นจากขอบล่าง แตะพื้นหลังหรือกด Esc เพื่อปิด */
+export function Sheet({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+  return (
+    <dialog ref={ref} className="sheet" aria-label={title} onCancel={(e) => (e.preventDefault(), onClose())} onClick={(e) => e.target === ref.current && onClose()}>
+      {open && (
+        <div className="sheet-body">
+          <div className="row-between">
+            <h2>{title}</h2>
+            <button type="button" className="icon" aria-label="ปิด" onClick={onClose}>
+              <Icon name="close" />
+            </button>
+          </div>
+          {children}
+        </div>
+      )}
+    </dialog>
   );
 }
 

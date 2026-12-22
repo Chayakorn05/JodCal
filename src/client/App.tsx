@@ -1,22 +1,27 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ChangeEvent } from "react";
+import type { MealType } from "../shared/constants";
 import { localToday } from "../shared/dates";
 import type { MealDto, Me } from "../shared/schemas";
 import { api, UNAUTHORIZED } from "./api";
+import { compressImage } from "./image";
 import { Account } from "./pages/Account";
 import { Auth } from "./pages/Auth";
 import { Home } from "./pages/Home";
 import { Log } from "./pages/Log";
 import { Progress } from "./pages/Progress";
 import { Setup } from "./pages/Setup";
-import { ConfirmHost, Icon, type IconName } from "./ui";
+import { ConfirmHost, Icon, Notice, Sheet, useAction, type IconName } from "./ui";
 
 const PAGES: readonly { id: string; label: string; icon: IconName }[] = [
   { id: "home", label: "หน้าแรก", icon: "home" },
-  { id: "log", label: "บันทึก", icon: "plus" },
   { id: "progress", label: "ความคืบหน้า", icon: "chart" },
+  { id: "log", label: "บันทึก", icon: "plus" },
   { id: "account", label: "บัญชี", icon: "user" },
 ] as const;
 export type PageId = "home" | "log" | "progress" | "account";
+
+/** สิ่งที่เลือกจากปุ่มบวก หน้าบันทึกอ่านแล้วเปิดส่วนที่ตรงกัน จากนั้นล้างค่าทิ้ง */
+export type AddIntent = ({ kind: "photo"; photo: string } | { kind: "search" | "barcode" | "quick" | "exercise" }) & { mealType?: MealType };
 
 interface AppState {
   me: Me;
@@ -28,6 +33,10 @@ interface AppState {
   editing: MealDto | null;
   setEditing: (m: MealDto | null) => void;
   go: (page: PageId) => void;
+  intent: AddIntent | null;
+  setIntent: (i: AddIntent | null) => void;
+  /** เปิดแผงปุ่มบวก ระบุมื้อได้เมื่อกดเพิ่มจากมื้อนั้นโดยตรง */
+  openAdd: (mealType?: MealType) => void;
 }
 
 const Ctx = createContext<AppState | null>(null);
@@ -44,11 +53,16 @@ export function App() {
   const [date, setDate] = useState(localToday);
   const [editing, setEditing] = useState<MealDto | null>(null);
   const [skipSetup, setSkipSetup] = useState(false);
+  const [intent, setIntent] = useState<AddIntent | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addMeal, setAddMeal] = useState<MealType | undefined>();
 
   const updateMe = (next: Me | null) => {
     setMe(next);
     if (next === null) {
       setEditing(null);
+      setIntent(null);
+      setAddOpen(false);
       setSkipSetup(false);
     }
   };
@@ -69,6 +83,11 @@ export function App() {
     };
   }, []);
 
+  // เปลี่ยนหน้าแล้วเริ่มจากบนสุดเสมอ
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [page]);
+
   if (me === undefined) return <p className="splash">กำลังโหลด…</p>;
   if (me === null) return <Auth onDone={updateMe} />;
 
@@ -79,28 +98,87 @@ export function App() {
   const go = (p: PageId) => {
     window.location.hash = `/${p}`;
   };
+  const start = (next: AddIntent) => {
+    setAddOpen(false);
+    setIntent(next);
+    go("log");
+  };
+  const openAdd = (mealType?: MealType) => {
+    setAddMeal(mealType);
+    setAddOpen(true);
+  };
+  const tab = (id: PageId) => {
+    const p = PAGES.find((x) => x.id === id)!;
+    return (
+      <a href={`#/${id}`} aria-current={page === id ? "page" : undefined}>
+        <Icon name={p.icon} size={24} />
+        {p.label}
+      </a>
+    );
+  };
 
   return (
-    <Ctx.Provider value={{ me, setMe: updateMe, date, setDate, editing, setEditing, go }}>
-      <header className="top">
-        <h1>JodCal</h1>
-        <span className="muted">สวัสดี {me.name}</span>
-      </header>
-      <main>
+    <Ctx.Provider value={{ me, setMe: updateMe, date, setDate, editing, setEditing, go, intent, setIntent, openAdd }}>
+      <main key={page}>
         {page === "home" && <Home />}
         {page === "log" && <Log />}
         {page === "progress" && <Progress />}
         {page === "account" && <Account />}
       </main>
       <nav className="tabs" aria-label="เมนูหลัก">
-        {PAGES.map((p) => (
-          <a key={p.id} href={`#/${p.id}`} aria-current={page === p.id ? "page" : undefined}>
-            <Icon name={p.icon} />
-            {p.label}
-          </a>
-        ))}
+        <div>
+          {tab("home")}
+          {tab("progress")}
+          <button type="button" className="tab-add" aria-label="เพิ่มบันทึก" aria-haspopup="dialog" onClick={() => openAdd()}>
+            <Icon name="plus" size={28} />
+          </button>
+          <button type="button" onClick={() => start({ kind: "barcode" })}>
+            <Icon name="barcode" size={24} />
+            สแกน
+          </button>
+          {tab("account")}
+        </div>
       </nav>
+      <AddSheet open={addOpen} onClose={() => setAddOpen(false)} onPick={(i) => start({ ...i, mealType: addMeal })} aiEnabled={me.aiEnabled} />
       <ConfirmHost />
     </Ctx.Provider>
+  );
+}
+
+/** แผงเลือกวิธีบันทึก เปิดจากปุ่มบวกตรงกลางเมนูล่าง */
+function AddSheet({ open, onClose, onPick, aiEnabled }: { open: boolean; onClose: () => void; onPick: (i: AddIntent) => void; aiEnabled: boolean }) {
+  const { busy, error, run } = useAction();
+  const pickPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) run(async () => onPick({ kind: "photo", photo: await compressImage(file) }));
+  };
+  return (
+    <Sheet open={open} title="บันทึกอะไรดี" onClose={onClose}>
+      <div className="add-grid">
+        <label className="button lunch">
+          <Icon name="camera" size={26} />
+          {busy ? "กำลังเตรียมรูป…" : aiEnabled ? "สแกนจากรูป" : "ถ่ายหรือเลือกรูป"}
+          <input type="file" accept="image/*" className="visually-hidden" disabled={busy} onChange={pickPhoto} />
+        </label>
+        <button type="button" className="breakfast" onClick={() => onPick({ kind: "search" })}>
+          <Icon name="search" size={26} />
+          ค้นหาอาหาร
+        </button>
+        <button type="button" className="dinner" onClick={() => onPick({ kind: "barcode" })}>
+          <Icon name="barcode" size={26} />
+          สแกนบาร์โค้ด
+        </button>
+        <button type="button" className="snack" onClick={() => onPick({ kind: "quick" })}>
+          <Icon name="bolt" size={26} />
+          บันทึกด่วน
+        </button>
+      </div>
+      <Notice>{error}</Notice>
+      <button type="button" onClick={() => onPick({ kind: "exercise" })}>
+        <Icon name="run" />
+        ออกกำลังกาย
+      </button>
+    </Sheet>
   );
 }

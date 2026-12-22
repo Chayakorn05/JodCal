@@ -3,9 +3,9 @@ import { formatThaiDate } from "../shared/dates";
 
 const W = 340;
 const H = 170;
-const PAD = { l: 40, r: 14, t: 14, b: 24 };
+const H_SINGLE = 118;
+const PAD = { l: 44, r: 14, t: 20, b: 26 };
 const innerW = W - PAD.l - PAD.r;
-const innerH = H - PAD.t - PAD.b;
 const n = (v: number, d = 1) => v.toLocaleString("th-TH", { maximumFractionDigits: d });
 
 function Tooltip({ xPct, title, value }: { xPct: number; title: string; value: string }) {
@@ -38,21 +38,30 @@ export function LineChart({
   const [hover, setHover] = useState<number | null>(null);
   if (data.length === 0) return <p className="muted">ยังไม่มีข้อมูล</p>;
 
+  const single = data.length === 1;
+  const h = single ? H_SINGLE : H;
+  const ih = h - PAD.t - PAD.b;
+  const base = h - PAD.b;
+
   const time = (d: string) => Date.parse(`${d}T00:00:00Z`);
   const t0 = time(data[0].date);
   const span = time(data[data.length - 1].date) - t0 || 1;
   const values = [...data.map((d) => d.value), ...(target != null ? [target] : [])];
   const lo = Math.min(...values);
   const hi = Math.max(...values);
-  const pad = (hi - lo || 1) * 0.15;
+  const pad = (hi - lo || 1) * 0.18;
   const [min, max] = [lo - pad, hi + pad];
-  const x = (d: string) => (data.length === 1 ? PAD.l + innerW / 2 : PAD.l + ((time(d) - t0) / span) * innerW);
-  const y = (v: number) => PAD.t + (1 - (v - min) / (max - min)) * innerH;
+  const x = (d: string) => (single ? PAD.l + innerW / 2 : PAD.l + ((time(d) - t0) / span) * innerW);
+  const y = (v: number) => PAD.t + (1 - (v - min) / (max - min)) * ih;
   const pts = data.map((d) => ({ ...d, x: x(d.date), y: y(d.value) }));
-  const ticks = [min + pad, (min + max) / 2, max - pad];
+  const ticks = lo === hi ? [lo] : single ? [lo, hi] : [lo, (lo + hi) / 2, hi];
   const last = pts[pts.length - 1];
   const active = hover != null ? pts[hover] : null;
   const withUnit = (v: number) => (unit ? `${n(v)} ${unit}` : n(v));
+  const areaPath =
+    pts.length > 1
+      ? `M${pts[0].x},${base} ${pts.map((p) => `L${p.x},${p.y}`).join(" ")} L${last.x},${base} Z`
+      : null;
 
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const px = pointerX(e);
@@ -67,7 +76,14 @@ export function LineChart({
     <figure className="chart">
       <figcaption>{title}</figcaption>
       <div className="chart-box">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} ล่าสุด ${withUnit(last.value)}`} onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
+        <svg
+          viewBox={`0 0 ${W} ${h}`}
+          role="img"
+          aria-label={`${title} ล่าสุด ${withUnit(last.value)}`}
+          onPointerMove={onMove}
+          onPointerDown={onMove}
+          onPointerLeave={() => setHover(null)}
+        >
           {ticks.map((t, i) => (
             <g key={i}>
               <line className="grid" x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} />
@@ -76,11 +92,11 @@ export function LineChart({
               </text>
             </g>
           ))}
-          <text className="axis" x={PAD.l} y={H - 6}>
+          <text className="axis" x={single ? last.x : PAD.l} y={h - 6} textAnchor={single ? "middle" : "start"}>
             {formatThaiDate(data[0].date).replace(/^\S+\s/, "")}
           </text>
-          {data.length > 1 && (
-            <text className="axis" x={W - PAD.r} y={H - 6} textAnchor="end">
+          {!single && (
+            <text className="axis" x={W - PAD.r} y={h - 6} textAnchor="end">
               {formatThaiDate(last.date).replace(/^\S+\s/, "")}
             </text>
           )}
@@ -92,21 +108,23 @@ export function LineChart({
               </text>
             </>
           )}
-          <polyline className="line" points={pts.map((p) => `${p.x},${p.y}`).join(" ")} />
-          {pts.length <= 31 && pts.map((p) => <circle key={p.date} className="dot" cx={p.x} cy={p.y} r={pts.length <= 12 ? 4 : 2.5} />)}
+          {areaPath && <path className="area" d={areaPath} />}
+          {!single && <polyline className="line" points={pts.map((p) => `${p.x},${p.y}`).join(" ")} />}
+          {pts.length <= 31 && pts.map((p) => <circle key={p.date} className="dot" cx={p.x} cy={p.y} r={single ? 5.5 : pts.length <= 12 ? 4 : 2.5} />)}
           {active ? (
             <>
-              <line className="cross" x1={active.x} x2={active.x} y1={PAD.t} y2={H - PAD.b} />
-              <circle className="dot active" cx={active.x} cy={active.y} r={5} />
+              <line className="cross" x1={active.x} x2={active.x} y1={PAD.t} y2={base} />
+              <circle className="dot active" cx={active.x} cy={active.y} r={5.5} />
             </>
           ) : (
-            <text className="value" x={Math.min(last.x, W - PAD.r)} y={last.y - 10} textAnchor="end">
+            <text className="value" x={single ? last.x : Math.min(last.x, W - PAD.r)} y={last.y - 10} textAnchor={single ? "middle" : "end"}>
               {n(last.value)}
             </text>
           )}
         </svg>
         {active && <Tooltip xPct={(active.x / W) * 100} title={formatThaiDate(active.date)} value={withUnit(active.value)} />}
       </div>
+      {single && <p className="hint chart-note">บันทึกเพิ่มอีกอย่างน้อย 1 วัน เพื่อดูแนวโน้มเป็นเส้น</p>}
     </figure>
   );
 }
@@ -114,10 +132,11 @@ export function LineChart({
 /** กราฟแท่งพลังงานที่กิน 7 วัน เส้นประคือเป้าหมายต่อวัน */
 export function WeekBars({ days, goal }: { days: { date: string; kcal: number }[]; goal: number | null }) {
   const [hover, setHover] = useState<number | null>(null);
+  const innerH = H - PAD.t - PAD.b;
   const max = Math.max(...days.map((d) => d.kcal), goal ?? 0, 1) * 1.12;
   const y = (v: number) => PAD.t + (1 - v / max) * innerH;
   const slot = innerW / days.length;
-  const bw = Math.min(26, slot - 8);
+  const bw = Math.min(28, slot - 8);
   const base = H - PAD.b;
   const active = hover != null ? days[hover] : null;
 
@@ -137,13 +156,14 @@ export function WeekBars({ days, goal }: { days: { date: string; kcal: number }[
           {days.map((d, i) => {
             const cx = PAD.l + slot * i + slot / 2;
             const top = y(d.kcal);
-            const r = Math.min(4, (base - top) / 2);
+            const r = Math.min(6, bw / 2, (base - top) / 2);
+            const over = goal != null && d.kcal > goal;
             return (
               <g key={d.date} onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)}>
                 <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={innerH + PAD.b} fill="transparent" />
                 {d.kcal > 0 && (
                   <path
-                    className={`bar${hover === i ? " active" : ""}`}
+                    className={`bar${over ? " over" : ""}${hover === i ? " active" : ""}`}
                     d={`M${cx - bw / 2},${base} V${top + r} q0,${-r} ${r},${-r} h${bw - 2 * r} q${r},0 ${r},${r} V${base} Z`}
                   />
                 )}
