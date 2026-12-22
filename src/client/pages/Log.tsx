@@ -979,6 +979,7 @@ function Builder({
     if (items.length >= LIMITS.maxIngredients) return setError(`ใส่ส่วนประกอบได้สูงสุด ${LIMITS.maxIngredients} รายการ`);
     setItems((list) => [...list, d]);
     setQuery("");
+    setError("");
   };
   const addFood = (f: FoodDto) =>
     add(
@@ -1067,8 +1068,16 @@ function Builder({
       add(draft(r.ingredient));
     });
 
-  const save = () =>
-    run(async () => {
+  const save = () => {
+    // มีแค่รูปหรือชื่อมื้อ: บอกสิ่งที่ขาดแล้วพาไปที่ช่องค้นหา
+    if (items.length === 0) {
+      setError("ยังบันทึกไม่ได้ ค้นหาแล้วเพิ่มอาหารอย่างน้อย 1 อย่างก่อน");
+      searchRef.current?.focus({ preventScroll: true });
+      // รอให้ข้อความเตือนแสดงก่อน ไม่งั้นแถบบันทึกสูงขึ้นมาบังช่องค้นหา
+      requestAnimationFrame(() => searchRef.current?.closest(".field")?.scrollIntoView({ block: "start" }));
+      return;
+    }
+    return run(async () => {
       if (!ready) throw new Error("กรอกปริมาณและพลังงานของทุกส่วนประกอบก่อนบันทึก");
       const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, ...rest }) => rest);
       const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients, scanId });
@@ -1081,6 +1090,7 @@ function Builder({
       onClose();
       go("home");
     });
+  };
 
   const preview = photo ? `data:image/jpeg;base64,${photo}` : imageId ? `/api/images/${imageId}` : null;
 
@@ -1239,10 +1249,11 @@ function Builder({
         <Notice kind="info">{info}</Notice>
       </section>
 
-      {items.length === 0 && <Notice>{error}</Notice>}
-      {items.length > 0 && (
-        <div className="builder-bar">
-          <Notice>{error}</Notice>
+      <div className="builder-bar">
+        <Notice>{error}</Notice>
+        {items.length === 0 ? (
+          !error && <span className="muted builder-hint">เพิ่มอาหารอย่างน้อย 1 อย่างเพื่อบันทึกมื้อนี้</span>
+        ) : (
           <div className="builder-totals">
             <div className="builder-kcal">
               <span className="muted">รวม</span>
@@ -1255,11 +1266,11 @@ function Builder({
               </span>
             )}
           </div>
-          <button type="button" className="primary builder-save" disabled={busy} onClick={save}>
-            {editing ? "บันทึกการแก้ไข" : "บันทึกมื้อนี้"}
-          </button>
-        </div>
-      )}
+        )}
+        <button type="button" className="primary builder-save" disabled={busy} onClick={save}>
+          {editing ? "บันทึกการแก้ไข" : "บันทึกมื้อนี้"}
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,13 +1,15 @@
 /* โทนสีแบบ "สดใส": พื้นเขียวอ่อนมาก การ์ดขาว ไม่มีเส้นกรอบ ใช้สีเฉพาะจุดที่มีความหมาย */
 :root {
-  color-scheme: light;
-  --bg: #f1f6f3;
+  /* สว่างเสมอ แม้เครื่องตั้งโหมดมืด ("only" กันเบราว์เซอร์แปลงสีเอง) */
+  color-scheme: only light;
+  --bg: #f3f7f5;
   --surface: #ffffff;
   --sunken: #eef4f1;
   --line: #dfe9e4;
   --text: #12241d;
   --text-2: #51645b;
   --brand: #0b7f57;
+  --brand-bright: #0e8f62; /* เฉพาะรูปทรงและไอคอน ตัวอักษรใช้ --brand */
   --brand-ink: #ffffff;
   --brand-soft: #dcf2e8;
   --brand-text: #0a6444;
@@ -36,42 +38,6 @@
   --radius-s: 12px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #0d1512;
-    --surface: #16211c;
-    --sunken: #1e2b25;
-    --line: #2a3932;
-    --text: #edf5f1;
-    --text-2: #a6b8af;
-    --brand: #3ecb95;
-    --brand-ink: #04261a;
-    --brand-soft: #14382a;
-    --brand-text: #7fe3bb;
-    --danger: #ff9389;
-    --danger-soft: #3d1d1b;
-    --info-soft: #1a2a42;
-    --warm-soft: #40290f;
-    --warm-text: #ffc98c;
-    --track: #26352e;
-    --carb: #f5b544;
-    --protein: #f27e76;
-    --fat: #7da2f5;
-    --sugar: #e08cc6;
-    --meal-breakfast: #3b2d0f;
-    --meal-breakfast-ink: #ffd27a;
-    --meal-lunch: #14382a;
-    --meal-lunch-ink: #7fe3bb;
-    --meal-dinner: #222b52;
-    --meal-dinner-ink: #b4c1ff;
-    --meal-snack: #43202d;
-    --meal-snack-ink: #ffb0c8;
-    --shadow: none;
-    --shadow-up: 0 -8px 32px rgb(0 0 0 / 0.5);
-  }
-}
-
 * {
   box-sizing: border-box;
 }
@@ -517,7 +483,7 @@ button:disabled {
   min-height: 58px;
   margin-top: -22px;
   border-radius: 50%;
-  background: var(--brand);
+  background: var(--brand-bright);
   color: var(--brand-ink);
   box-shadow: 0 0 0 5px var(--surface), 0 8px 18px rgb(11 127 87 / 0.28);
 }
