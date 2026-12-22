@@ -12,6 +12,7 @@ import { FOOD_SEED, seedSourceNote, USDA_FDC_IDS } from "../src/server/db/foods-
 import { aiScans, images as imagesTable, mealIngredients, meals, rateLimitHits } from "../src/server/db/schema";
 import { createLimiter, securityHeaders } from "../src/server/http";
 import { LocalImageStore, SupabaseImageStore, type ImageStore, type SupabaseClientLike } from "../src/server/images";
+import { resetPassword } from "../src/server/reset-password";
 import { closeDb, createTestDb, resetTestDb } from "./db-helper";
 
 const ORIGIN = "http://localhost";
@@ -141,6 +142,27 @@ describe("บัญชีและ session", () => {
     expect((await laptop("GET", "/auth/me")).status).toBe(401);
     expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "password123" })).status).toBe(401);
     expect((await client()("POST", "/auth/login", { email: "a@example.com", password: "new-password-1" })).status).toBe(200);
+  });
+
+  it("ผู้ดูแลตั้งรหัสผ่านใหม่: รหัสเดิมและทุกเครื่องใช้ไม่ได้ ปลดการพักล็อกอิน และไม่กระทบคนอื่น", async () => {
+    const { client, signUp } = setup({ loginLimit: { max: 3, windowMs: 15 * 60_000 }, trustProxy: true });
+    const login = (password: string, ip: string) =>
+      client()("POST", "/auth/login", { email: "a@example.com", password }, { "X-Forwarded-For": ip });
+    const phone = await signUp("a@example.com");
+    const other = await signUp("b@example.com");
+    // ลองผิดจนอีเมลนี้ถูกพัก แม้เปลี่ยน IP
+    expect((await login("wrong-1", "10.0.0.1")).status).toBe(401);
+    expect((await login("wrong-2", "10.0.0.2")).status).toBe(401);
+    expect((await login("password123", "10.0.0.3")).status).toBe(429);
+
+    expect(await resetPassword(testDb, "nobody@example.com")).toBeNull();
+    const done = await resetPassword(testDb, " A@Example.com ");
+    expect(done).toEqual({ email: "a@example.com", password: expect.stringMatching(/^[a-z2-9]{4}(-[a-z2-9]{4}){2}$/) });
+
+    expect((await phone("GET", "/auth/me")).status).toBe(401);
+    expect((await other("GET", "/auth/me")).status).toBe(200);
+    expect((await login("password123", "10.0.0.4")).status).toBe(401);
+    expect((await login(done!.password, "10.0.0.5")).status).toBe(200);
   });
 
   it("รหัสเชิญ: สมัครได้เฉพาะคนที่มีรหัส ไม่บอกว่าอีเมลไหนมีบัญชี และไม่กระทบการล็อกอิน", async () => {
