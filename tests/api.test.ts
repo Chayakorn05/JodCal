@@ -572,7 +572,13 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     // ป้ายแหล่งที่มาต้องไม่อ้าง USDA กับรายการที่ยังไม่ได้ตรวจ
     expect(new Set(USDA_FDC_IDS).size).toBe(28);
     expect(seedSourceNote(27)).toContain("170438");
-    expect(seedSourceNote(28)).toContain("ยังไม่ได้ตรวจทาน");
+    const note = (name: string) => seedSourceNote(FOOD_SEED.findIndex((f) => f[0] === name));
+    expect(note("ข้าวขาหมู")).toBe("ตารางคุณค่าทางโภชนาการ กรมอนามัย รหัส 11042 น้ำตาลเป็นค่าประมาณ");
+    expect(note("ผัดไทยกุ้งสด")).toContain("เมนูใกล้เคียง");
+    expect(note("ลาบหมู")).toContain("ค่าโดยประมาณ");
+    // รหัสที่พิมพ์ผิดรูปแบบจะกลายเป็น "ค่าโดยประมาณ" โดยไม่มีใครเห็น
+    const sourced = FOOD_SEED.flatMap((f, i) => (f[4] ? [seedSourceNote(i)] : []));
+    expect(sourced.filter((n) => !/รหัส \w+/.test(n))).toEqual([]);
 
     const names = new Set<string>();
     const aliases = new Set<string>();
@@ -592,6 +598,8 @@ describe("อาหาร ออกกำลังกาย และสรุ�
       expect(carbG).toBeLessThanOrEqual(100);
       expect(carbG + proteinG + fatG).toBeLessThanOrEqual(100);
       if (serving) expect(serving[1]).toBeGreaterThan(0);
+      // แคลอรีต้องสอดคล้องกับคาร์บ โปรตีน และไขมัน (เผื่อใยอาหารและการปัดเศษ)
+      expect(Math.abs(4 * carbG + 4 * proteinG + 9 * fatG - kcal), name).toBeLessThanOrEqual(Math.max(10, kcal * 0.15));
     }
 
     const { signUp } = setup();
@@ -600,7 +608,7 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect(krapow.map((f: any) => f.name)).toContain("ข้าวกะเพราหมูสับ");
     expect(krapow.find((f: any) => f.name === "ข้าวกะเพราหมูสับ").serving).toEqual({ label: "จาน", grams: 320 });
     const thaiTea = (await call("GET", "/foods/search?q=" + encodeURIComponent("ชาไทย"))).json.foods;
-    expect(thaiTea[0]).toMatchObject({ name: "ชาไทยเย็น", serving: { label: "แก้ว (350 มล.)", grams: 350 } });
+    expect(thaiTea[0]).toMatchObject({ name: "ชาไทยเย็น", serving: { label: "แก้ว (20 ออนซ์)", grams: 590 } });
   });
 
   it("อาหารของฉัน (Custom Foods): CRUD, ค้นหา, จำกัดสิทธิ์เฉพาะเจ้าของ, และตรวจ kcal > 0", async () => {
