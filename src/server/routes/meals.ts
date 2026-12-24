@@ -1,9 +1,11 @@
-import { and, asc, desc, eq, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { scaleNutrients, sumNutrients, type Nutrients } from "../../shared/calc";
 import { LIMITS, type Unit } from "../../shared/constants";
+import { addDays, dateInZone } from "../../shared/dates";
+import { searchFoods } from "../../shared/food-search";
 import { compareScan, isDishNameChanged } from "../../shared/scan-stats";
 import {
   copyMealsSchema,
@@ -67,13 +69,13 @@ export const foodDto = (f: FoodRow): FoodDto => ({
   sourceNote: f.sourceNote,
 });
 
+/** นับ "กินบ่อย" ตอนค้นหาจากช่วงนี้ เมนูที่เลิกกินไปนานแล้วจะได้ไม่ค้างอยู่บนสุด */
+const EATEN_WINDOW_DAYS = 90;
+
 const ORPHAN_IMAGE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 const aliasExact = (q: string) =>
   sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${foods.aliases}) AS a(value) WHERE lower(a.value) = ${q.toLowerCase()})`;
-
-const aliasContains = (like: string) =>
-  sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${foods.aliases}) AS a(value) WHERE a.value ILIKE ${like} ESCAPE '\\')`;
 
 /** จับคู่แบบตรงตัวกับชื่อหรือ alias */
 export async function findExactFoods(db: Db, name: string): Promise<FoodRow[]> {
@@ -619,13 +621,24 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config, images: imag
 
   api.get("/foods/search", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
-    const like = escapeLike(q);
-    const rows = await db
-      .select()
-      .from(foods)
-      .where(q ? or(sql`${foods.name} ILIKE ${like} ESCAPE '\\'`, aliasContains(like)) : undefined)
-      .orderBy(asc(foods.name), asc(foods.id))
-      .limit(30);
-    return c.json({ foods: rows.map(foodDto) });
+    // ฐานข้อมูลอาหารมีไม่กี่ร้อยแถว จึงโหลดทั้งหมดมาเทียบในหน่วยความจำ ซึ่งทนคำสะกดผิดได้โดยไม่ต้องเพิ่ม extension ในฐานข้อมูล
+    const [rows, eaten] = await Promise.all([
+      db.select().from(foods).orderBy(asc(foods.name), asc(foods.id)),
+      db
+        .select({ foodId: mealIngredients.foodId, n: sql<number>`count(*)::int` })
+        .from(mealIngredients)
+        .innerJoin(meals, eq(meals.id, mealIngredients.mealId))
+        .where(
+          and(
+            eq(meals.userId, c.get("user").id),
+            eq(mealIngredients.source, "food-catalog"),
+            gte(meals.date, addDays(dateInZone(config.timeZone), -EATEN_WINDOW_DAYS)),
+          ),
+        )
+        .groupBy(mealIngredients.foodId),
+    ]);
+    const counts = new Map(eaten.map((e) => [e.foodId, e.n]));
+    const found = q ? searchFoods(rows, q, (f) => counts.get(f.id) ?? 0) : rows;
+    return c.json({ foods: found.slice(0, 30).map(foodDto) });
   });
 }

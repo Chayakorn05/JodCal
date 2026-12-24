@@ -129,3 +129,23 @@ test("ทิ้งฟอร์มที่กรอกค้างต้อง�
   await confirmDialog(page, "ยกเลิก");
   await expect(page.getByRole("button", { name: "ลบ ไข่ต้ม" })).toBeVisible();
 });
+
+test("ค้นหาด้วยคำที่สะกดผิดก็เจอ และบอกที่มาของแคลอรี", async ({ page }) => {
+  await startWithAccount(page, "log");
+  await page.getByRole("button", { name: "ค้นหาอาหาร" }).click();
+  await page.getByLabel("ค้นหาอาหารเพื่อเพิ่มส่วนประกอบ").fill("กระเพราหมูสับ");
+  const row = page.getByRole("listitem").filter({ hasText: "ข้าวกะเพราหมูสับ" });
+  await expect(row.getByText("กรมอนามัย")).toBeVisible();
+  // ผลการค้นหาต้องไม่ถูกแถบบันทึกบัง (toBeInViewport ไม่ดูของที่ทับอยู่ จึงเทียบตำแหน่งเอง)
+  const bar = page.locator(".builder-bar");
+  await expect
+    .poll(async () => (await row.boundingBox())!.y + (await row.boundingBox())!.height - (await bar.boundingBox())!.y)
+    .toBeLessThanOrEqual(0);
+  await expectHealthyLayout(page);
+  await page.screenshot({ path: "test-results/search.png" });
+  await row.getByRole("button", { name: "เพิ่ม ข้าวกะเพราหมูสับ" }).click();
+  await expect(page.getByText(/ที่มา: ตารางคุณค่าทางโภชนาการ กรมอนามัย/)).toBeVisible();
+  await page.screenshot({ path: "test-results/added.png", fullPage: true });
+  await page.getByRole("button", { name: "บันทึกมื้อนี้" }).click();
+  await expect(page.getByRole("heading", { name: "วันนี้" })).toBeVisible();
+});
