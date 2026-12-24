@@ -82,7 +82,19 @@ async function askAi<S extends z.ZodType>(ai: AiConfig, system: string, user: un
   }
 }
 
+/** รหัสจากระบบเครือข่าย เช่น ECONNREFUSED ไม่ใช้ข้อความเต็ม เพราะอาจมีที่อยู่ของบริการ */
+function causeCode(e: unknown): string {
+  const code = (e as { cause?: { code?: unknown } })?.cause?.code;
+  return typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? code : "-";
+}
+
+/** บอกแค่ชนิดของความล้มเหลวและเวลาที่ใช้ ห้ามใส่ key, ที่อยู่ หรือคำตอบของบริการ */
+function logFailure(reason: string, started: number) {
+  console.warn(`[ai] request failed: ${reason} after ${Date.now() - started}ms`);
+}
+
 async function askAiOnce<S extends z.ZodType>(ai: AiConfig, system: string, user: unknown, schema: S): Promise<z.output<S>> {
+  const started = Date.now();
   let res: Response;
   let text: string;
   try {
@@ -104,8 +116,10 @@ async function askAiOnce<S extends z.ZodType>(ai: AiConfig, system: string, user
     text = await res.text();
   } catch (e) {
     const name = (e as Error)?.name;
+    logFailure(`${name} ${causeCode(e)}`, started);
     throw new AiError(name === "TimeoutError" || name === "AbortError" ? "ai-timeout" : "ai-unavailable");
   }
+  if (!res.ok) logFailure(`HTTP ${res.status}`, started);
   if (res.status === 429) throw new AiError("ai-rate-limited");
   if (!res.ok) throw new AiError("ai-unavailable");
   if (text.length > MAX_RESPONSE_CHARS) throw new AiError("ai-bad-response");

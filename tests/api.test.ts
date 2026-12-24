@@ -752,6 +752,27 @@ describe("AI", () => {
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.quotaRemaining).toBe(3);
   });
 
+  it("log บอกสาเหตุที่ AI ล้มเหลว โดยไม่มี key ที่อยู่ หรือคำตอบของบริการ", async () => {
+    const { signUp } = setup({ ai, aiDailyLimit: 5 });
+    const call = await signUp("a@example.com");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    fetchMock.mockResolvedValueOnce(new Response("bad key test-key", { status: 401 }));
+    const denied = await call("POST", "/ai/analyze", { imageBase64: JPEG });
+    expect(denied.json.error.code).toBe("ai-unavailable");
+    fetchMock.mockRejectedValueOnce(
+      Object.assign(new TypeError("fetch failed http://ai.test/v1"), { cause: { code: "UND_ERR_CONNECT_TIMEOUT", message: "ai.test" } }),
+    );
+    expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-unavailable");
+
+    const logged = warn.mock.calls.flat().join("\n");
+    expect(logged).toContain("HTTP 401");
+    expect(logged).toContain("UND_ERR_CONNECT_TIMEOUT");
+    expect(logged + JSON.stringify(denied.json)).not.toMatch(/test-key|ai\.test/);
+  });
+
   it("ไม่ได้ตั้งค่า AI ก็ตอบชัดเจน ส่วนอื่นใช้ได้ปกติ", async () => {
     const { signUp } = setup();
     const call = await signUp("a@example.com");
