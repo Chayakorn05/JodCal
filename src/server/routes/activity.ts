@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { exerciseKcal, round, sumNutrients } from "../../shared/calc";
 import { EXERCISES } from "../../shared/constants";
 import { addDays } from "../../shared/dates";
-import { exerciseSchema, type DailySummary, type ExerciseDto, type WeeklyDay } from "../../shared/schemas";
+import { exerciseSchema, type DailySummary, type ExerciseDto, type RangeSummary, type WeeklyDay } from "../../shared/schemas";
+import { RANGES } from "../../shared/stats";
 import type { Db } from "../db/client";
 import { exercises, mealIngredients, meals } from "../db/schema";
 import { assertLoggableDate, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
@@ -127,11 +128,9 @@ export function registerActivityRoutes(api: Hono<AppEnv>, { db }: Deps) {
     return c.json(summary);
   });
 
-  // 7 วันย้อนหลังนับจากวันที่เลือก วันที่ไม่มีข้อมูลเป็น 0
-  api.get("/summary/weekly", async (c) => {
-    const end = dateQuery(c);
-    const start = addDays(end, -6);
-    const userId = c.get("user").id;
+  /** ยอดรายวันย้อนหลังนับจาก end วันที่ไม่มีข้อมูลเป็น 0 */
+  const dailyTotals = async (userId: string, end: string, length: number): Promise<WeeklyDay[]> => {
+    const start = addDays(end, 1 - length);
     const [eaten, burned] = await Promise.all([
       db
         .select({
@@ -154,18 +153,30 @@ export function registerActivityRoutes(api: Hono<AppEnv>, { db }: Deps) {
         .where(and(eq(exercises.userId, userId), between(exercises.date, start, end)))
         .groupBy(exercises.date),
     ]);
-    const days: WeeklyDay[] = Array.from({ length: 7 }, (_, i) => {
+    const eatenBy = new Map(eaten.map((r) => [r.date, r]));
+    const burnedBy = new Map(burned.map((r) => [r.date, r.kcal]));
+    return Array.from({ length }, (_, i) => {
       const date = addDays(start, i);
-      const e = eaten.find((r) => r.date === date);
+      const e = eatenBy.get(date);
       return {
         date,
         kcal: round(e?.kcal ?? 0),
         carbG: round(e?.carbG ?? 0, 1),
         proteinG: round(e?.proteinG ?? 0, 1),
         fatG: round(e?.fatG ?? 0, 1),
-        burnedKcal: round(burned.find((r) => r.date === date)?.kcal ?? 0),
+        burnedKcal: round(burnedBy.get(date) ?? 0),
       };
     });
-    return c.json({ days });
+  };
+
+  api.get("/summary/weekly", async (c) => c.json({ days: await dailyTotals(c.get("user").id, dateQuery(c), 7) }));
+
+  // ช่วงที่เลือกและช่วงก่อนหน้าที่ยาวเท่ากัน สำหรับเทียบกัน
+  api.get("/summary/range", async (c) => {
+    const length = RANGES.find((r) => String(r) === c.req.query("days"));
+    if (!length) throw new HttpError(400, "invalid", `ช่วงเวลาต้องเป็น ${RANGES.join(", ")} วัน`);
+    const all = await dailyTotals(c.get("user").id, dateQuery(c), length * 2);
+    const result: RangeSummary = { previous: all.slice(0, length), days: all.slice(length) };
+    return c.json(result);
   });
 }

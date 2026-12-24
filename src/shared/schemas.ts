@@ -375,6 +375,12 @@ export interface WeeklyDay {
   burnedKcal: number;
 }
 
+export interface RangeSummary {
+  days: WeeklyDay[];
+  /** ช่วงก่อนหน้าที่ยาวเท่ากัน */
+  previous: WeeklyDay[];
+}
+
 export interface MealReminderDto {
   mealType: ReminderMealType;
   time: string;

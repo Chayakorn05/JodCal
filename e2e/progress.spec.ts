@@ -51,3 +51,32 @@ test("ทุกหน้าแสดงได้ไม่ล้นจอ เม�
   await page.goto("/#/home");
   await expect(page.getByText("ต่อเนื่อง 7 วันขึ้นไป")).toBeVisible();
 });
+
+test("ความคืบหน้า 7/30/90 วัน: ตัวเลขถูก เลื่อนช่วงได้ และไม่ล้นจอ", async ({ page }) => {
+  await startWithAccount(page);
+  // 30 วันล่าสุดกินวันละ 2,000 (เว้นทุกวันที่สาม) 30 วันก่อนหน้าวันละ 1,800
+  const jobs: Promise<unknown>[] = [];
+  for (let i = 0; i < 60; i++) if (i % 3 !== 2) jobs.push(call(page, "POST", "/meals", manualMeal("ข้าว", i < 30 ? 2000 : 1800, today(-i))));
+  for (let i = 1; i < 40; i++) jobs.push(call(page, "PUT", "/weight-logs", { date: today(-i), weightKg: 70 + i * 0.1 + (i % 2 ? 0.6 : -0.6) }));
+  await Promise.all(jobs);
+  await page.goto("/#/progress");
+  await expect(page.getByText("5 จาก 7 วัน")).toBeVisible();
+  await expect(page.getByText(/4 สัปดาห์ล่าสุดลดลงราว 0\.[67] กก\. ต่อสัปดาห์/)).toBeVisible();
+  await page.getByRole("tab", { name: "30 วัน" }).click();
+  await expect(page.getByText("20 จาก 30 วัน")).toBeVisible();
+  await expect(page.getByText("มากกว่าช่วงก่อน 200 kcal")).toBeVisible();
+  await expect(page.locator(".week-avg-num")).toContainText("2,000");
+  await expect(page.getByText("ไม่มีข้อมูล", { exact: true })).toHaveCount(3);
+  await expectHealthyLayout(page);
+  await page.screenshot({ path: "test-results/range30.png", fullPage: true });
+  await expect(page.getByRole("button", { name: "ช่วงถัดไป" })).toBeDisabled();
+  await page.getByRole("button", { name: "ช่วงก่อนหน้า" }).click();
+  await expect(page.locator(".week-avg-num")).toContainText("1,800");
+  await expect(page.getByText("ไม่มีข้อมูลช่วงก่อนให้เทียบ")).toBeVisible();
+  await page.getByRole("button", { name: "ช่วงถัดไป" }).click();
+  await expect(page.locator(".week-avg-num")).toContainText("2,000");
+  await page.getByRole("tab", { name: "90 วัน" }).click();
+  await expect(page.getByText("40 จาก 90 วัน")).toBeVisible();
+  await expect(page.getByText("พลังงานที่กินเฉลี่ยต่อวัน รายสัปดาห์ (kcal)")).toBeVisible();
+  await page.screenshot({ path: "test-results/range90.png", fullPage: true });
+});
