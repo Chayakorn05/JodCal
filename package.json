@@ -9,7 +9,8 @@
     "build": "vite build",
     "start": "node --import tsx src/server/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --dir tests",
+    "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "scan-stats": "tsx scripts/scan-stats.ts",
     "backup": "tsx scripts/backup.ts",
@@ -44,6 +45,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@fontsource-variable/anuphan": "^5.3.1",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

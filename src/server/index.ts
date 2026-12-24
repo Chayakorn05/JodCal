@@ -11,7 +11,8 @@ import { LocalImageStore, SupabaseImageStore, type ImageStore } from "./images";
 import { createWebPushSender, loadVapidDetails, runReminders } from "./push";
 
 try {
-  process.loadEnvFile();
+  // เทสต์หน้าเว็บตั้ง SKIP_ENV_FILE เพื่อไม่ให้ใช้ค่าจริงใน .env
+  if (process.env.SKIP_ENV_FILE !== "1") process.loadEnvFile();
 } catch {
   // ไม่มีไฟล์ .env ใช้ค่าเริ่มต้น
 }
