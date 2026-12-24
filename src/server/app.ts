@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { HttpError, securityHeaders, type AppEnv, type Deps } from "./http";
+import { HttpError, isPgBadText, securityHeaders, type AppEnv, type Deps } from "./http";
 import { registerActivityRoutes } from "./routes/activity";
 import { registerAiRoutes } from "./routes/ai";
 import { registerAuthRoutes } from "./routes/auth";
@@ -17,6 +17,7 @@ export function createApi(deps: Deps): Hono<AppEnv> {
 
   api.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: { code: err.code, message: err.message } }, err.status);
+    if (isPgBadText(err)) return c.json({ error: { code: "invalid", message: "ข้อความมีอักขระที่ใช้ไม่ได้" } }, 400);
     console.error(err);
     return c.json({ error: { code: "internal", message: "เกิดข้อผิดพลาดในระบบ" } }, 500);
   });

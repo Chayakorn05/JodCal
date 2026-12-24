@@ -31,14 +31,18 @@ export class HttpError extends Error {
 
 export const notFound = () => new HttpError(404, "not-found", "ไม่พบข้อมูล");
 
-export function isPgUniqueViolation(err: unknown): boolean {
+function hasPgCode(err: unknown, codes: string[]): boolean {
   let cur: unknown = err;
   for (let i = 0; i < 4 && cur && typeof cur === "object"; i++) {
-    if ((cur as { code?: unknown }).code === "23505") return true;
+    if (codes.includes(String((cur as { code?: unknown }).code))) return true;
     cur = (cur as { cause?: unknown }).cause;
   }
   return false;
 }
+
+export const isPgUniqueViolation = (err: unknown) => hasPgCode(err, ["23505"]);
+/** ข้อความมีอักขระที่ Postgres เก็บไม่ได้ (เช่น NUL) เป็นความผิดของคำขอ ไม่ใช่ของระบบ */
+export const isPgBadText = (err: unknown) => hasPgCode(err, ["22021", "22P05"]);
 
 export function parse<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
   const r = schema.safeParse(value);

@@ -25,6 +25,7 @@ export interface Config {
   aiBurstLimit: { max: number; windowMs: number };
   aiDailyLimit: number;
   barcodeLimit: { max: number; windowMs: number };
+  imageLimit: { max: number; windowMs: number };
   offUserAgent: string;
   pushTestLimit: { max: number; windowMs: number };
   vapidPublicKey: string | null;
@@ -72,6 +73,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     aiBurstLimit: { max: 10, windowMs: 15 * 60_000 },
     aiDailyLimit: 50,
     barcodeLimit: { max: 30, windowMs: 10 * 60_000 },
+    // กันบัญชีเดียวอัปโหลดจนที่เก็บรูป 1 GB ของแพ็กเกจฟรีเต็ม
+    imageLimit: { max: 100, windowMs: 24 * 60 * 60_000 },
     offUserAgent: env.OFF_USER_AGENT?.trim() || "NutritionTracker/1.0",
     pushTestLimit: { max: 5, windowMs: 10 * 60_000 },
     vapidPublicKey: env.VAPID_PUBLIC_KEY?.trim() || null,
