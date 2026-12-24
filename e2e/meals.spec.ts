@@ -5,7 +5,11 @@ const PHOTO = "public/icon-512.png";
 test("บันทึกมื้อพร้อมรูป: ปุ่มบันทึกเห็นตลอด และบอกเมื่อยังไม่มีอาหาร", async ({ page }) => {
   await startWithAccount(page);
   await page.getByRole("button", { name: "เพิ่มบันทึก" }).click();
-  await page.locator("dialog.sheet input[type=file]").setInputFiles(PHOTO);
+  // ปุ่มถ่ายรูปต้องเรียกกล้องโดยตรง เพราะตัวเลือกรูปของ Android รุ่นใหม่ไม่มีกล้องให้
+  const sheet = page.locator("dialog.sheet");
+  await expect(sheet.getByLabel("ถ่ายรูป")).toHaveAttribute("capture", "environment");
+  await expect(sheet.getByLabel("เลือกรูปจากเครื่อง")).not.toHaveAttribute("capture");
+  await sheet.getByLabel("ถ่ายรูป").setInputFiles(PHOTO);
   await expect(page.getByRole("img", { name: "รูปอาหาร" })).toBeVisible();
 
   const save = page.getByRole("button", { name: "บันทึกมื้อนี้" });
