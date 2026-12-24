@@ -1,0 +1,391 @@
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { scaleNutrients, sumNutrients } from "../../shared/calc";
+import { LIMITS, type MealType } from "../../shared/constants";
+import {
+  mealSchema,
+  userFoodSchema,
+  type AiQuotaDto,
+  type AnalyzeResult,
+  type DraftIngredient,
+  type EstimateResult,
+  type FoodDto,
+  type MealDto,
+  type UserFoodDto,
+} from "../../shared/schemas";
+import { useApp } from "../App";
+import { BarcodeScanner } from "../BarcodeScanner";
+import { api, fmt, notifyChanged } from "../api";
+import { compressImage } from "../image";
+import { Field, Icon, Notice, useAction } from "../ui";
+import { IngredientRow } from "./IngredientRow";
+import { draft, useDebounced, userFoodToDraft, type Draft } from "./shared";
+
+interface BuilderProps {
+  mealType: MealType;
+  mealDate: string;
+  template: MealDto | null;
+  editing: MealDto | null;
+  /** รูปจากปุ่มสแกนหรือปุ่มเพิ่มรูป: วิเคราะห์ทันทีเมื่อเปิด AI */
+  initialPhoto: string | null;
+  initialItem: DraftIngredient | null;
+  initialInfo?: string;
+  focusSearchKey: number;
+  myFoods: UserFoodDto[];
+  quota: AiQuotaDto | null;
+  onQuotaRemaining: (remaining: number) => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onClose: () => void;
+}
+
+/** ฟอร์มละเอียด: ประกอบมื้อจากส่วนประกอบทีละอย่าง ใช้ตอนแก้ไขมื้อ ปรับมื้อเก่า หรือวิเคราะห์จากรูป */
+export function Builder({
+  mealType,
+  mealDate,
+  template,
+  editing,
+  initialPhoto,
+  initialItem,
+  initialInfo,
+  focusSearchKey,
+  myFoods,
+  quota,
+  onQuotaRemaining,
+  onDirtyChange,
+  onClose,
+}: BuilderProps) {
+  const { me, setDate, go } = useApp();
+  const [name, setName] = useState(template?.name ?? initialItem?.name ?? "");
+  const [items, setItems] = useState<Draft[]>(() =>
+    template ? template.ingredients.map(({ nutrients: _n, ...rest }) => draft(rest)) : initialItem ? [draft(initialItem)] : [],
+  );
+  const [savedKeys, setSavedKeys] = useState<number[]>([]);
+  const [imageId, setImageId] = useState<string | null>(editing?.imageId ?? null);
+  const [scanId, setScanId] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<string | null>(initialPhoto);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [query, setQuery] = useState("");
+  const [foods, setFoods] = useState<FoodDto[]>([]);
+  const [info, setInfo] = useState(initialInfo ?? "");
+  const [barcodeOpen, setBarcodeOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const { busy, error, setError, run } = useAction();
+  const q = useDebounced(query.trim());
+
+  const dirty = items.length > 0 || photo != null || imageId != null;
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
+  useEffect(() => {
+    if (focusSearchKey > 0) searchRef.current?.focus();
+  }, [focusSearchKey]);
+
+  useEffect(() => {
+    if (!q) return setFoods([]);
+    let live = true;
+    api<{ foods: FoodDto[] }>("GET", `/foods/search?q=${encodeURIComponent(q)}`).then((r) => live && setFoods(r.foods), () => {});
+    return () => {
+      live = false;
+    };
+  }, [q]);
+
+  const add = (d: Draft) => {
+    if (items.length >= LIMITS.maxIngredients) return setError(`ใส่ส่วนประกอบได้สูงสุด ${LIMITS.maxIngredients} รายการ`);
+    setItems((list) => [...list, d]);
+    setQuery("");
+    setError("");
+  };
+  const addFood = (f: FoodDto) =>
+    add(
+      draft({
+        name: f.name,
+        amount: f.serving?.grams ?? 100,
+        refAmount: 100,
+        unit: "g",
+        ref: f.per100g,
+        source: "food-catalog",
+        foodId: f.id,
+        serving: f.serving,
+      }),
+    );
+  const addUserFood = (f: UserFoodDto) => add(draft(userFoodToDraft(f)));
+  const saveMyFood = (item: Draft) =>
+    run(async () => {
+      const parsed = userFoodSchema.safeParse({ name: item.name, unit: item.unit, refAmount: item.refAmount, ref: item.ref });
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+      await api<UserFoodDto>("POST", "/my-foods", parsed.data);
+      setSavedKeys((keys) => (keys.includes(item.key) ? keys : [...keys, item.key]));
+      notifyChanged();
+    });
+  const addManual = () =>
+    add(
+      draft({
+        name: query.trim(),
+        amount: 1,
+        refAmount: 1,
+        unit: "serving",
+        ref: { kcal: null, carbG: null, sugarG: null, proteinG: null, fatG: null },
+        source: "manual",
+        foodId: null,
+        serving: null,
+      }),
+    );
+
+  const ready = items.length > 0 && items.every((i) => i.amount != null && i.amount > 0 && i.ref.kcal != null);
+  const quotaExhausted = quota != null && quota.remaining === 0;
+  const totals = sumNutrients(items.map((i) => scaleNutrients(i.ref, i.refAmount, i.amount ?? 0)));
+
+  const doAnalyze = async (img: string, dishName?: string) => {
+    setInfo("");
+    setAnalyzing(true);
+    try {
+      const r = await api<AnalyzeResult>("POST", "/ai/analyze", { imageBase64: img, dishName });
+      onQuotaRemaining(r.quotaRemaining);
+      setScanId(r.scanId);
+      setName(r.dishName);
+      setItems(r.ingredients.map((i) => draft(i)));
+      setInfo(`AI ประมาณให้แล้ว กรุณาตรวจปริมาณก่อนบันทึก (โควตาวันนี้เหลือ ${r.quotaRemaining} ครั้ง)`);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const pickPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    run(async () => {
+      const img = await compressImage(file);
+      setPhoto(img);
+      setImageId(null);
+      setScanId(null);
+      // ยังไม่มีส่วนประกอบ: วิเคราะห์ให้เลย ถ้ามีแล้วให้ผู้ใช้กดเองเพื่อไม่ทับสิ่งที่แก้ไว้
+      if (me.aiEnabled && !quotaExhausted && items.length === 0) await doAnalyze(img);
+    });
+  };
+
+  const analyze = () => photo && run(() => doAnalyze(photo, name.trim() || undefined));
+
+  // รูปจากปุ่มสแกน: วิเคราะห์ครั้งเดียวตอนเปิดฟอร์ม (ref กันเรียกซ้ำตอน StrictMode ใน dev)
+  const scanned = useRef(false);
+  useEffect(() => {
+    if (!initialPhoto || !me.aiEnabled || scanned.current) return;
+    scanned.current = true;
+    run(() => doAnalyze(initialPhoto));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const askAi = () =>
+    run(async () => {
+      const r = await api<EstimateResult>("POST", "/ai/estimate", { name: query.trim() });
+      if (r.quotaRemaining != null) onQuotaRemaining(r.quotaRemaining);
+      add(draft(r.ingredient));
+    });
+
+  const save = () => {
+    // มีแค่รูปหรือชื่อมื้อ: บอกสิ่งที่ขาดแล้วพาไปที่ช่องค้นหา
+    if (items.length === 0) {
+      setError("ยังบันทึกไม่ได้ ค้นหาแล้วเพิ่มอาหารอย่างน้อย 1 อย่างก่อน");
+      searchRef.current?.focus({ preventScroll: true });
+      // รอให้ข้อความเตือนแสดงก่อน ไม่งั้นแถบบันทึกสูงขึ้นมาบังช่องค้นหา
+      requestAnimationFrame(() => searchRef.current?.closest(".field")?.scrollIntoView({ block: "start" }));
+      return;
+    }
+    return run(async () => {
+      if (!ready) throw new Error("กรอกปริมาณและพลังงานของทุกส่วนประกอบก่อนบันทึก");
+      const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, ...rest }) => rest);
+      const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients, scanId });
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+      const body = { ...parsed.data };
+      if (photo) body.imageId = (await api<{ imageId: string }>("POST", "/images", { imageBase64: photo })).imageId;
+      await (editing ? api("PUT", `/meals/${editing.id}`, body) : api("POST", "/meals", body));
+      notifyChanged();
+      setDate(mealDate);
+      onClose();
+      go("home");
+    });
+  };
+
+  const preview = photo ? `data:image/jpeg;base64,${photo}` : imageId ? `/api/images/${imageId}` : null;
+
+  return (
+    <div className="builder">
+      <section className="card builder-card">
+        <div className="row-between">
+          <h2>{editing ? "แก้ไขมื้ออาหาร" : initialPhoto && me.aiEnabled ? "สแกนอาหาร" : "ใส่ส่วนประกอบ"}</h2>
+          <button type="button" className="link" onClick={onClose}>
+            {editing ? "ยกเลิกการแก้ไข" : "กลับไปบันทึกด่วน"}
+          </button>
+        </div>
+
+        <div className="photo">
+          {preview && <img src={preview} alt="รูปอาหาร" />}
+          <div className="photo-actions">
+            <label className="button">
+              <Icon name="camera" size={18} />
+              {preview ? "เปลี่ยนรูป" : me.aiEnabled ? "ถ่ายหรือเลือกรูปให้ AI วิเคราะห์" : "เพิ่มรูปอาหาร"}
+              <input type="file" accept="image/*" className="visually-hidden" onChange={pickPhoto} />
+            </label>
+            {preview && (
+              <button type="button" className="link" onClick={() => (setPhoto(null), setImageId(null), setScanId(null))}>
+                เอารูปออก
+              </button>
+            )}
+            {photo && me.aiEnabled && (
+              <button type="button" className="primary" disabled={busy || quotaExhausted} onClick={analyze}>
+                {analyzing ? "กำลังวิเคราะห์…" : items.length ? "วิเคราะห์อีกครั้ง" : "วิเคราะห์ด้วย AI"}
+              </button>
+            )}
+          </div>
+          {me.aiEnabled &&
+            quota != null &&
+            (quotaExhausted ? (
+              <Notice kind="info">ใช้โควตา AI ครบ {quota.limit} ครั้งของวันนี้แล้ว</Notice>
+            ) : (
+              <p className="hint">โควตา AI วันนี้เหลือ {quota.remaining} จาก {quota.limit} ครั้ง</p>
+            ))}
+          {me.aiEnabled && analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลา 10–20 วินาที</Notice>}
+          {me.aiEnabled && photo && !analyzing && items.length > 0 && (
+            <p className="hint">ถ้า AI เดาชื่อเมนูผิด แก้ชื่อด้านล่างแล้วกดวิเคราะห์อีกครั้งได้</p>
+          )}
+          {photo && !analyzing && error && <p className="hint">กรอกส่วนประกอบเองด้านล่างได้ รูปยังอยู่และจะถูกบันทึกไปกับมื้อ</p>}
+        </div>
+
+        <Field label="ชื่อมื้อ">
+          <input value={name} maxLength={80} placeholder="เช่น ข้าวมันไก่ (เว้นว่างได้)" onChange={(e) => setName(e.target.value)} />
+        </Field>
+
+        {items.length > 0 && (
+          <ul className="ings">
+            {items.map((item) => (
+              <IngredientRow
+                key={item.key}
+                item={item}
+                savedMyFood={savedKeys.includes(item.key)}
+                onSaveMyFood={() => saveMyFood(item)}
+                onChange={(d) => {
+                  setSavedKeys((keys) => keys.filter((k) => k !== d.key));
+                  setItems((list) => list.map((x) => (x.key === d.key ? d : x)));
+                }}
+                onRemove={() => setItems((list) => list.filter((x) => x.key !== item.key))}
+              />
+            ))}
+          </ul>
+        )}
+
+        <div className="field">
+          <span>{items.length ? "เพิ่มส่วนประกอบอีก" : "ค้นหาอาหารเพื่อเพิ่มส่วนประกอบ"}</span>
+          <div className="barcode-search-row">
+            <div className="search-box grow">
+              <span className="search-ico" aria-hidden="true">
+                <Icon name="search" size={18} />
+              </span>
+              <input
+                ref={searchRef}
+                aria-label={items.length ? "เพิ่มส่วนประกอบอีก" : "ค้นหาอาหารเพื่อเพิ่มส่วนประกอบ"}
+                value={query}
+                maxLength={80}
+                placeholder="พิมพ์ชื่ออาหาร เช่น ข้าวสวย ไข่ต้ม"
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="icon barcode-btn"
+              aria-label="สแกนบาร์โค้ด"
+              onClick={() => setBarcodeOpen(true)}
+            >
+              <Icon name="barcode" size={22} />
+            </button>
+          </div>
+        </div>
+
+        <BarcodeScanner
+          open={barcodeOpen}
+          onClose={() => setBarcodeOpen(false)}
+          onResult={(item, msg) => {
+            setBarcodeOpen(false);
+            add(draft(item));
+            setInfo(msg ?? "");
+          }}
+        />
+
+        {query.trim() && (() => {
+          const needle = query.trim().toLowerCase();
+          const myMatches = myFoods.filter((f) => f.name.toLowerCase().includes(needle));
+          return (
+            <ul className="list">
+              {myMatches.map((f) => (
+                <li key={`my-${f.id}`}>
+                  <div className="grow">
+                    <strong>{f.name}</strong>
+                    <span className="muted item-meta">
+                      <span className="tag">ของฉัน</span>{" "}
+                      <span className="item-kcal">{fmt(f.ref.kcal)} kcal</span>{" "}
+                      {f.unit === "g" ? `ต่อ ${f.refAmount} g` : "ต่อ 1 หน่วย"}
+                    </span>
+                  </div>
+                  <button type="button" className="icon soft" aria-label={`เพิ่ม ${f.name}`} onClick={() => addUserFood(f)}>
+                    <Icon name="plus" size={20} />
+                  </button>
+                </li>
+              ))}
+              {foods.map((f) => (
+                <li key={f.id}>
+                  <div className="grow">
+                    <strong>{f.name}</strong>
+                    <span className="muted item-meta">
+                      {f.serving
+                        ? `1 ${f.serving.label} ประมาณ ${fmt((f.per100g.kcal * f.serving.grams) / 100)} kcal`
+                        : `${fmt(f.per100g.kcal)} kcal ต่อ 100 g`}
+                    </span>
+                  </div>
+                  <button type="button" className="icon soft" aria-label={`เพิ่ม ${f.name}`} onClick={() => addFood(f)}>
+                    <Icon name="plus" size={20} />
+                  </button>
+                </li>
+              ))}
+              <li>
+                <span className="grow muted">{myMatches.length || foods.length ? "ไม่ใช่รายการข้างบน?" : "ไม่พบในฐานข้อมูลอาหาร"}</span>
+                {me.aiEnabled && (
+                  <button type="button" className="button small" disabled={busy || quotaExhausted} onClick={askAi}>
+                    ถาม AI
+                  </button>
+                )}
+                <button type="button" className="button small" onClick={addManual}>
+                  กรอกเอง
+                </button>
+              </li>
+            </ul>
+          );
+        })()}
+
+        <Notice kind="info">{info}</Notice>
+      </section>
+
+      <div className="builder-bar">
+        <Notice>{error}</Notice>
+        {items.length === 0 ? (
+          !error && <span className="muted builder-hint">เพิ่มอาหารอย่างน้อย 1 อย่างเพื่อบันทึกมื้อนี้</span>
+        ) : (
+          <div className="builder-totals">
+            <div className="builder-kcal">
+              <span className="muted">รวม</span>
+              <strong>{fmt(totals.kcal)} kcal</strong>
+            </div>
+            {!totals.partial && (
+              <span className="builder-macros">
+                คาร์บ {fmt(totals.carbG, 1)} · น้ำตาล {fmt(totals.sugarG, 1)} · โปรตีน {fmt(totals.proteinG, 1)} · ไขมัน{" "}
+                {fmt(totals.fatG, 1)} g
+              </span>
+            )}
+          </div>
+        )}
+        <button type="button" className="primary builder-save" disabled={busy} onClick={save}>
+          {editing ? "บันทึกการแก้ไข" : "บันทึกมื้อนี้"}
+        </button>
+      </div>
+    </div>
+  );
+}
