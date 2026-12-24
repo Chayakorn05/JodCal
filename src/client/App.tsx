@@ -10,6 +10,9 @@ import { Home } from "./pages/Home";
 import { Log } from "./pages/Log";
 import { Progress } from "./pages/Progress";
 import { Setup } from "./pages/Setup";
+import { StatusBar, UpdateNotice } from "./StatusBar";
+import { cachedAt, clearCachedResponses, clearLocalData, readLocal, rememberResponse, writeLocal } from "./storage";
+import { refreshPending } from "./outbox";
 import { ConfirmHost, Icon, Notice, Sheet, useAction, type IconName } from "./ui";
 
 const PAGES: readonly { id: string; label: string; icon: IconName }[] = [
@@ -60,7 +63,17 @@ export function App() {
 
   const updateMe = (next: Me | null) => {
     setMe(next);
-    if (next === null) {
+    if (next) {
+      // คนอื่นล็อกอินในเครื่องนี้: ลบข้อมูลของบัญชีก่อนทั้งหมด
+      const last = readLocal<string>("user");
+      if (last && last !== next.id) {
+        clearLocalData();
+        refreshPending();
+      }
+      writeLocal("user", next.id);
+      rememberResponse("/auth/me", next);
+    } else {
+      clearCachedResponses();
       setEditing(null);
       setIntent(null);
       setAddOpen(false);
@@ -113,6 +126,14 @@ export function App() {
     };
   }, []);
 
+  // รายชื่ออาหารสำหรับค้นหาตอนไม่มีเน็ต โหลดใหม่วันละครั้งหลังเปิดแอปเสร็จแล้ว
+  const userId = me?.id;
+  useEffect(() => {
+    if (!userId || Date.now() - cachedAt("/foods") < 24 * 60 * 60_000) return;
+    const timer = setTimeout(() => void api("GET", "/foods").catch(() => {}), 3000);
+    return () => clearTimeout(timer);
+  }, [userId]);
+
   // เปลี่ยนหน้าแล้วเริ่มจากบนสุดเสมอ
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -128,7 +149,13 @@ export function App() {
       </div>
     );
   if (me === undefined) return <p className="splash">กำลังโหลด…</p>;
-  if (me === null) return <Auth onDone={updateMe} />;
+  if (me === null)
+    return (
+      <>
+        <UpdateNotice />
+        <Auth onDone={updateMe} />
+      </>
+    );
 
   // บัญชีใหม่ที่ยังไม่มีข้อมูลร่างกาย: พาไปตั้งค่าครั้งแรกก่อน
   // ไม่ดูน้ำหนัก เพราะลบรายการน้ำหนักจนหมดได้ภายหลัง และไม่ควรถูกพากลับมาตั้งค่าใหม่
@@ -159,6 +186,7 @@ export function App() {
 
   return (
     <Ctx.Provider value={{ me, setMe: updateMe, date, setDate, editing, setEditing, go, intent, setIntent, openAdd }}>
+      <StatusBar userId={me.id} />
       <main key={page}>
         {page === "home" && <Home />}
         {page === "log" && <Log />}

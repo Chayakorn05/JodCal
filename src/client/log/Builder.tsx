@@ -15,11 +15,12 @@ import {
 } from "../../shared/schemas";
 import { useApp } from "../App";
 import { BarcodeScanner } from "../BarcodeScanner";
-import { api, fmt, notifyChanged } from "../api";
+import { api, fmt, isOffline, notifyChanged } from "../api";
 import { compressImage } from "../image";
+import { createMeal } from "../outbox";
 import { Field, Icon, Notice, useAction } from "../ui";
 import { IngredientRow } from "./IngredientRow";
-import { draft, useDebounced, userFoodToDraft, type Draft } from "./shared";
+import { clearMealDraft, draft, saveMealDraft, useDebounced, userFoodToDraft, type Draft, type MealDraft } from "./shared";
 
 /** ที่มาของค่าแบบสั้น ถ้าเป็นค่าประมาณให้เห็นต่างจากค่าที่มีแหล่งอ้างอิง */
 function SourceLabel({ note }: { note: string }) {
@@ -36,6 +37,8 @@ interface BuilderProps {
   initialPhoto: string | null;
   initialItem: DraftIngredient | null;
   initialInfo?: string;
+  /** มื้อที่กรอกค้างไว้และเลือกทำต่อ */
+  restored: MealDraft | null;
   focusSearchKey: number;
   myFoods: UserFoodDto[];
   quota: AiQuotaDto | null;
@@ -53,6 +56,7 @@ export function Builder({
   initialPhoto,
   initialItem,
   initialInfo,
+  restored,
   focusSearchKey,
   myFoods,
   quota,
@@ -61,14 +65,14 @@ export function Builder({
   onClose,
 }: BuilderProps) {
   const { me, setDate, go } = useApp();
-  const [name, setName] = useState(template?.name ?? initialItem?.name ?? "");
+  const [name, setName] = useState(restored?.name ?? template?.name ?? initialItem?.name ?? "");
   const [items, setItems] = useState<Draft[]>(() =>
-    template ? template.ingredients.map(({ nutrients: _n, ...rest }) => draft(rest)) : initialItem ? [draft(initialItem)] : [],
+    restored ? restored.items : template ? template.ingredients.map(({ nutrients: _n, ...rest }) => draft(rest)) : initialItem ? [draft(initialItem)] : [],
   );
   const [savedKeys, setSavedKeys] = useState<number[]>([]);
-  const [imageId, setImageId] = useState<string | null>(editing?.imageId ?? null);
-  const [scanId, setScanId] = useState<string | null>(null);
-  const [photo, setPhoto] = useState<string | null>(initialPhoto);
+  const [imageId, setImageId] = useState<string | null>(restored?.imageId ?? editing?.imageId ?? null);
+  const [scanId, setScanId] = useState<string | null>(restored?.scanId ?? null);
+  const [photo, setPhoto] = useState<string | null>(restored?.photo ?? initialPhoto);
   const [analyzing, setAnalyzing] = useState(false);
   const [query, setQuery] = useState("");
   const [foods, setFoods] = useState<FoodDto[]>([]);
@@ -84,6 +88,17 @@ export function Builder({
   }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
+  // เก็บที่กรอกค้างไว้ทุกครั้งที่เปลี่ยน แต่ฟอร์มที่ยังว่างต้องไม่ลบของค้างเดิม
+  const touched = useRef(false);
+  const savedRef = useRef(false);
+  useEffect(() => {
+    if (editing || savedRef.current) return;
+    if (dirty) {
+      touched.current = true;
+      saveMealDraft({ userId: me.id, mealType, mealDate, name, items, imageId, scanId, photo });
+    } else if (touched.current) clearMealDraft();
+  }, [editing, dirty, me.id, mealType, mealDate, name, items, imageId, scanId, photo]);
+
   useEffect(() => {
     if (focusSearchKey > 0) searchRef.current?.focus();
   }, [focusSearchKey]);
@@ -91,7 +106,11 @@ export function Builder({
   useEffect(() => {
     if (!q) return setFoods([]);
     let live = true;
-    api<{ foods: FoodDto[] }>("GET", `/foods/search?q=${encodeURIComponent(q)}`).then((r) => live && setFoods(r.foods), () => {});
+    api<{ foods: FoodDto[] }>("GET", `/foods/search?q=${encodeURIComponent(q)}`)
+      .then((r) => r.foods)
+      // ไม่มีเน็ต: ค้นจากรายชื่ออาหารที่เก็บไว้ในเครื่อง
+      .catch(async () => (isOffline() ? searchFoods((await api<{ foods: FoodDto[] }>("GET", "/foods")).foods, q).slice(0, 30) : []))
+      .then((list) => live && setFoods(list), () => {});
     return () => {
       live = false;
     };
@@ -211,10 +230,16 @@ export function Builder({
       const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, sourceNote: _n, ...rest }) => rest);
       const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients, scanId });
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
-      const body = { ...parsed.data };
-      if (photo) body.imageId = (await api<{ imageId: string }>("POST", "/images", { imageBase64: photo })).imageId;
-      await (editing ? api("PUT", `/meals/${editing.id}`, body) : api("POST", "/meals", body));
-      notifyChanged();
+      if (editing) {
+        const body = { ...parsed.data };
+        if (photo) body.imageId = (await api<{ imageId: string }>("POST", "/images", { imageBase64: photo })).imageId;
+        await api("PUT", `/meals/${editing.id}`, body);
+        notifyChanged();
+      } else {
+        await createMeal(me.id, parsed.data, photo);
+        savedRef.current = true;
+        clearMealDraft();
+      }
       setDate(mealDate);
       onClose();
       go("home");

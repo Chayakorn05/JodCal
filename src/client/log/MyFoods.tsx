@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { NUTRIENT_LABELS, type MealType, type Unit } from "../../shared/constants";
 import { userFoodSchema, type DraftIngredient, type UserFoodDto } from "../../shared/schemas";
+import { useApp } from "../App";
 import { api, fmt, notifyChanged } from "../api";
+import { createMeal } from "../outbox";
 import { confirmAction, Field, Icon, Notice, Num, useAction } from "../ui";
-import { MACROS, savedText, userFoodToDraft } from "./shared";
+import { MACROS, queuedText, savedText, userFoodToDraft } from "./shared";
 
 const EMPTY_REF = {
   kcal: null as number | null,
@@ -25,6 +27,7 @@ export function MyFoods({
   foods: UserFoodDto[];
   onAdjust: (item: DraftIngredient) => void;
 }) {
+  const { me } = useApp();
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -82,9 +85,8 @@ export function MyFoods({
     setDone("");
     run(async () => {
       const { serving: _s, ...ing } = userFoodToDraft(f);
-      await api("POST", "/meals", { name: f.name, mealType, date: mealDate, imageId: null, ingredients: [ing] });
-      notifyChanged();
-      setDone(savedText(f.name, f.ref.kcal, mealDate));
+      const result = await createMeal(me.id, { name: f.name, mealType, date: mealDate, imageId: null, ingredients: [{ ...ing, ref: f.ref }] });
+      setDone(result === "queued" ? queuedText(f.name) : savedText(f.name, f.ref.kcal, mealDate));
     });
   };
 

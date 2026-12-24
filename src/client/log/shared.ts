@@ -4,6 +4,7 @@ import { relativeThaiDate } from "../../shared/dates";
 import type { DraftIngredient, ServingInfo, UserFoodDto } from "../../shared/schemas";
 import type { AddIntent } from "../App";
 import { fmt } from "../api";
+import { readLocal, removeLocal, writeLocal } from "../storage";
 
 /** ร่างส่วนประกอบในฟอร์ม: amount ว่างได้ระหว่างพิมพ์ และจำหน่วยบริโภคของอาหารจากฐานข้อมูลไว้แปลงเป็นกรัม */
 export type Draft = Omit<DraftIngredient, "amount"> & { amount: number | null; key: number; byServing: boolean };
@@ -25,6 +26,29 @@ export const draft = (i: DraftIngredient): Draft => ({
   key: nextKey++,
   byServing: preferServing(i.amount, i.serving),
 });
+
+/** มื้อที่กรอกค้างไว้ในฟอร์มละเอียด เก็บในเครื่องเผื่อปิดแอปหรือเปลี่ยนหน้า */
+export interface MealDraft {
+  userId: string;
+  mealType: MealType;
+  mealDate: string;
+  name: string;
+  items: Draft[];
+  imageId: string | null;
+  scanId: string | null;
+  photo: string | null;
+}
+const DRAFT_KEY = "draft";
+export const saveMealDraft = (d: MealDraft) => {
+  // พื้นที่ไม่พอเก็บรูป: อย่างน้อยเก็บส่วนที่พิมพ์ไว้
+  if (!writeLocal(DRAFT_KEY, d)) writeLocal(DRAFT_KEY, { ...d, photo: null });
+};
+export const clearMealDraft = () => removeLocal(DRAFT_KEY);
+export function loadMealDraft(userId: string): MealDraft | null {
+  const d = readLocal<MealDraft>(DRAFT_KEY);
+  // key เริ่มนับใหม่ทุกครั้งที่เปิดแอป จึงต้องออกเลขใหม่ไม่ให้ชนกัน
+  return d?.userId === userId ? { ...d, items: d.items.map((i) => ({ ...i, key: nextKey++ })) } : null;
+}
 export const MACROS = ["carbG", "sugarG", "proteinG", "fatG"] as const;
 
 export const defaultMealType = (): MealType => {
@@ -55,6 +79,7 @@ export function useDay(date: string, fixed?: string) {
 
 export const savedText = (name: string, kcal: number, date: string) =>
   `บันทึก "${name}" ${fmt(kcal)} kcal ของ${relativeThaiDate(date)}แล้ว`;
+export const queuedText = (name: string) => `ไม่มีเน็ต เก็บ "${name}" ไว้ในเครื่องแล้ว จะส่งให้เองเมื่อเปิดแอปตอนมีเน็ต`;
 
 export const userFoodToDraft = (f: UserFoodDto): DraftIngredient => ({
   name: f.name,

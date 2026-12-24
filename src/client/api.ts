@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cachedResponse, rememberResponse, storageGeneration } from "./storage";
 
 export class ApiError extends Error {
   constructor(
@@ -16,22 +17,48 @@ export const UNAUTHORIZED = "jodcal:unauthorized";
 /** บันทึกหรือลบแล้วเรียกตัวนี้ ทุกหน้าที่เปิดอยู่จะโหลดข้อมูลใหม่ */
 export const notifyChanged = () => window.dispatchEvent(new Event(CHANGED));
 
+// ---------- ออฟไลน์: รู้จากผลของคำขอล่าสุด ----------
+let offline = false;
+const offlineListeners = new Set<() => void>();
+const setOffline = (next: boolean) => {
+  if (offline === next) return;
+  offline = next;
+  offlineListeners.forEach((l) => l());
+  // กลับมาออนไลน์: ทุกหน้าที่แสดงข้อมูลเก่าอยู่ต้องโหลดใหม่
+  if (!next) notifyChanged();
+};
+export const isOffline = () => offline;
+export const onOfflineChange = (l: () => void) => {
+  offlineListeners.add(l);
+  return () => void offlineListeners.delete(l);
+};
+
+/** เน็ตที่ต่อติดแต่ไม่มีข้อมูลวิ่งต้องไม่ค้างตลอดไป (AI วิเคราะห์รูปใช้เวลานานกว่าคำขออื่น) */
+const timeoutFor = (url: string) => (url.startsWith("/ai/") ? 125_000 : 25_000);
+
 export async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const generation = storageGeneration();
   let res: Response;
   try {
     res = await fetch(`/api${url}`, {
       method,
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutFor(url)),
     });
   } catch {
+    setOffline(true);
+    const saved = method === "GET" ? cachedResponse<T>(url) : null;
+    if (saved) return saved;
     throw new ApiError(0, "network", "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้");
   }
+  setOffline(false);
   const json = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith("/auth/")) window.dispatchEvent(new Event(UNAUTHORIZED));
     throw new ApiError(res.status, json?.error?.code ?? "unknown", json?.error?.message ?? "เกิดข้อผิดพลาด");
   }
+  if (method === "GET" && generation === storageGeneration()) rememberResponse(url, json);
   return json as T;
 }
 
