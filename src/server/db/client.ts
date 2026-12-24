@@ -30,6 +30,8 @@ export function openPostgres(url: string): PostgresJsDatabase<typeof schema> & {
     // จำเป็นเมื่อต่อผ่าน transaction pooler (เช่น Supabase Supavisor)
     prepare: false,
     max: 5,
+    // ห้ามส่งคำสั่งซ้อนในสายเดียวกัน: ผ่าน pooler แล้วบางคำสั่งค้างจนหมดเวลา เมื่อมีคำสั่งพร้อมกันเกิน max
+    max_pipeline: 1,
     idle_timeout: 20,
     connect_timeout: 10,
     // ข้อความแจ้งทั่วไป เช่น "มีอยู่แล้ว ข้ามไป" ไม่ใช่ข้อผิดพลาด

@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { generateVAPIDKeys, type sendNotification } from "web-push";
 import { createApi } from "../src/server/app";
 import { loadConfig, type Config } from "../src/server/config";
-import { cleanPostgresUrl, type Db } from "../src/server/db/client";
+import { cleanPostgresUrl, openPostgres, type Db } from "../src/server/db/client";
 import { appSettings, mealReminders, pushSubscriptions, rateLimitHits } from "../src/server/db/schema";
 import { LocalImageStore } from "../src/server/images";
 import { createWebPushSender, loadVapidDetails, runReminders, type PushPayload, type PushSender, type PushSubscriptionData } from "../src/server/push";
@@ -599,6 +599,12 @@ describe("ตัวตั้งเวลาสำหรับ Vercel", () => {
     );
     expect(cleanPostgresUrl("postgresql://u:p@h.example.com:6543/postgres")).toBe("postgresql://u:p@h.example.com:6543/postgres?sslmode=require");
     expect(cleanPostgresUrl("postgres://u:p@127.0.0.1:5432/postgres")).toBe("postgres://u:p@127.0.0.1:5432/postgres");
+  });
+
+  it("ไม่ส่งคำสั่งซ้อนในสายเดียวกัน เพราะ pooler ทำให้บางคำสั่งค้าง", () => {
+    // ยังไม่ต่อฐานข้อมูลจนกว่าจะมีคำสั่งแรก
+    const { options } = openPostgres("postgres://u:p@127.0.0.1:1/none").$client;
+    expect(options).toMatchObject({ prepare: false, max: 5, max_pipeline: 1 });
   });
 
   it("ค่าบน Vercel: ใช้โดเมน production เอง ส่วน preview เทียบกับ Host และเชื่อ IP จาก Vercel", () => {
