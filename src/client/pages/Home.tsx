@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { exerciseKcal, round } from "../../shared/calc";
 import { EXERCISES, MEAL_TYPES, type ExerciseKind, type MealType } from "../../shared/constants";
 import { addDays, localToday, relativeThaiDate } from "../../shared/dates";
-import {
-  exerciseSchema,
-  type CopyMealsResult,
-  type DailySummary,
-  type ExerciseDto,
-  type MealDto,
-  type WeeklyDay,
+import type {
+  CopyMealsResult,
+  DailySummary,
+  ExerciseDto,
+  MealDto,
+  WeeklyDay,
 } from "../../shared/schemas";
 import { api, errorText, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
@@ -386,12 +385,19 @@ function WeekStrip({
               type="button"
               className={`week-day${selected ? " selected" : ""}${isToday ? " today" : ""}`}
               aria-pressed={selected}
-              aria-label={fullThaiDate(d)}
               disabled={future}
               onClick={() => onChange(d)}
             >
-              <span className="week-dow">{WEEKDAYS[idx]}</span>
-              <span className="week-num">{dayNum}</span>
+              <span className="visually-hidden">
+                {fullThaiDate(d)}
+                {hasData && " มีบันทึก"}
+              </span>
+              <span className="week-dow" aria-hidden="true">
+                {WEEKDAYS[idx]}
+              </span>
+              <span className="week-num" aria-hidden="true">
+                {dayNum}
+              </span>
               <span className={hasData ? "week-dot on" : "week-dot"} aria-hidden="true" />
             </button>
           );
@@ -592,6 +598,8 @@ function ExerciseRow({ item, onRemove }: { item: ExerciseDto; onRemove: () => vo
 
   const save = () =>
     run(async () => {
+      // โหลดตัวตรวจข้อมูลเมื่อใช้จริง ไฟล์แรกของแอปจะได้เล็ก
+      const { exerciseSchema } = await import("../../shared/schemas");
       const parsed = exerciseSchema.safeParse({ activity, minutes, date: item.date, kcal: customKcal });
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       await api("PUT", `/exercises/${item.id}`, parsed.data);
