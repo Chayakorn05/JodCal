@@ -92,7 +92,10 @@ export function Account() {
   const logout = () =>
     run(async () => {
       await unsubscribePushBestEffort();
-      await api("POST", "/auth/logout").catch(() => {});
+      await api("POST", "/auth/logout").catch((e: unknown) => {
+        // session หมดอายุไปแล้วก็ถือว่าออกแล้ว อย่างอื่นต้องบอกผู้ใช้ เพราะเครื่องนี้ยังล็อกอินอยู่จริง
+        if (!(e instanceof ApiError && e.status === 401)) throw e;
+      });
       setMe(null);
     });
 

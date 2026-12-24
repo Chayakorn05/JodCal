@@ -133,3 +133,55 @@ describe("แก้มื้อเก่าหลังค่าอาหาร�
     }
   });
 });
+
+describe("สิทธิ์เข้าถึง", () => {
+  it("ทุก route ต้องล็อกอิน ยกเว้นรายการที่ตั้งใจเปิด", async () => {
+    const api = createApi({ db, config: { ...loadConfig({}), dataDir }, images: new LocalImageStore(dataDir) });
+    const open = new Set(["GET /health", "GET /auth/config", "POST /auth/register", "POST /auth/login"]);
+    const routes = [...new Set(api.routes.filter((r) => r.method !== "ALL").map((r) => `${r.method} ${r.path}`))];
+    expect(routes.length).toBeGreaterThan(35);
+    for (const route of routes.filter((r) => !open.has(r))) {
+      const [method, url] = route.split(" ");
+      const res = await api.request(url.replace(/:\w+/g, "x"), {
+        method,
+        headers: { Origin: "http://localhost", Host: "localhost", "Content-Type": "application/json" },
+        body: method === "GET" ? undefined : "{}",
+      });
+      expect(res.status, route).toBe(401);
+    }
+  });
+
+  it("ใช้ id ของคนอื่นได้ 404 และข้อมูลเจ้าของไม่เปลี่ยน", async () => {
+    const owner = await user("owner@example.com");
+    const other = await user("other@example.com");
+    await owner("PUT", "/profile", { name: "เจ้าของ", sex: "male", age: 30, heightCm: 170 });
+    await owner("PUT", "/weight-logs", { date: today, weightKg: 70 });
+    const { imageId } = (await owner("POST", "/images", { imageBase64: JPEG })).json;
+    const mealId = (await owner("POST", "/meals", meal({ imageId }))).json.id;
+    const exercise = { activity: "run", minutes: 10, date: today, kcal: 100 };
+    const exerciseId = (await owner("POST", "/exercises", exercise)).json.id;
+    const food = { name: "ของเจ้าของ", unit: "g", refAmount: 100, ref: manual.ref };
+    const foodId = (await owner("POST", "/my-foods", food)).json.id;
+    const logId = (await owner("GET", "/weight-logs")).json.logs[0].id;
+    const snapshot = async () =>
+      JSON.stringify([
+        (await owner("GET", `/summary/daily?date=${today}`)).json,
+        (await owner("GET", "/my-foods")).json,
+        (await owner("GET", "/weight-logs")).json,
+      ]);
+    const before = await snapshot();
+    const attempts: [string, string, unknown?][] = [
+      ["PUT", `/meals/${mealId}`, meal({ name: "โดนแก้" })],
+      ["DELETE", `/meals/${mealId}`],
+      ["GET", `/images/${imageId}`],
+      ["PUT", `/exercises/${exerciseId}`, exercise],
+      ["DELETE", `/exercises/${exerciseId}`],
+      ["PUT", `/my-foods/${foodId}`, food],
+      ["DELETE", `/my-foods/${foodId}`],
+      ["DELETE", `/weight-logs/${logId}`],
+    ];
+    for (const [method, url, body] of attempts) expect((await other(method, url, body)).status, `${method} ${url}`).toBe(404);
+    expect((await other("POST", "/meals", meal({ imageId }))).json.error.code).toBe("image-not-found");
+    expect(await snapshot()).toBe(before);
+  });
+});

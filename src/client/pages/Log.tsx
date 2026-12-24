@@ -69,10 +69,22 @@ function useDebounced<T>(value: T, ms = 250): T {
 const hashLogTab = (): "meal" | "exercise" =>
   new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("tab") === "exercise" ? "exercise" : "meal";
 
+/** วันที่ในฟอร์ม: ตามวันที่ของแอปเมื่อข้ามเที่ยงคืน เว้นแต่ผู้ใช้เลือกวันอื่นไว้ หรือกำลังแก้มื้อเดิม (fixed) */
+function useDay(date: string, fixed?: string) {
+  const [day, setDay] = useState(fixed ?? date);
+  const prev = useRef(date);
+  useEffect(() => {
+    const before = prev.current;
+    prev.current = date;
+    if (!fixed) setDay((d) => (d === before ? date : d));
+  }, [date, fixed]);
+  return [day, setDay] as const;
+}
+
 export function Log() {
   const { date, editing, setEditing, intent, setIntent } = useApp();
   const [tab, setTab] = useState<"meal" | "exercise">(() => (editing ? "meal" : hashLogTab()));
-  const [mealDate, setMealDate] = useState(editing?.date ?? date);
+  const [mealDate, setMealDate] = useDay(date, editing?.date);
   const [mealIntent, setMealIntent] = useState<MealIntent | null>(null);
 
   const mountedRef = useRef(false);
@@ -439,6 +451,8 @@ function QuickAdd({ mealType, mealDate, focusKey }: { mealType: MealType; mealDa
   }, [focusKey]);
 
   const save = () => {
+    // Enter ไม่ผ่านปุ่มที่ปิดไว้ จึงต้องกันบันทึกซ้ำเอง
+    if (busy) return;
     setDone("");
     run(async () => {
       if (!name.trim() || !kcal) throw new Error("กรอกชื่อและพลังงาน (kcal) ก่อนบันทึก");
@@ -1281,7 +1295,7 @@ function ExerciseForm() {
   const { me, date, setDate, go } = useApp();
   const [activity, setActivity] = useState<ExerciseKind>("brisk_walk");
   const [minutes, setMinutes] = useState<number | null>(30);
-  const [day, setDay] = useState(date);
+  const [day, setDay] = useDay(date);
   const [customKcal, setCustomKcal] = useState<number | null>(null);
   const { busy, error, run } = useAction();
   const metKcal = me.weightKg != null && minutes ? exerciseKcal(EXERCISES[activity].met, me.weightKg, minutes) : null;
