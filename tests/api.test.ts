@@ -515,8 +515,24 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect(await find("Banana")).toEqual(["กล้วยหอม"]);
     expect(await find("ไข่ไก่")).toEqual(["ไข่ต้ม"]);
     expect(await find("ban")).toEqual(["กล้วยหอม"]);
-    expect(await find("white")).toEqual(["ขนมปังขาว", "ข้าวสวย"]);
+    // ใกล้เคียงคำค้นมากกว่ามาก่อน: "white rice" สั้นกว่า "white bread"
+    expect(await find("white")).toEqual(["ข้าวสวย", "ขนมปังขาว"]);
     expect(await find("%")).toEqual([]);
+    expect(await find("กระเพราหมู")).toContain("ข้าวกะเพราหมูสับ");
+  });
+
+  it("ค้นอาหาร: ของที่ผู้ใช้คนนั้นกินบ่อยขึ้นก่อน ไม่ปนกับของคนอื่น", async () => {
+    const { signUp } = setup();
+    const eater = await readyUser(signUp);
+    const other = await readyUser(signUp, "b@example.com");
+    const first = async (call: typeof eater) => (await call("GET", "/foods/search?q=" + encodeURIComponent("ข้าวผัด"))).json.foods[0];
+    const before = (await first(eater)).name;
+    expect(before).not.toBe("ข้าวผัดหมู");
+    const all = (await eater("GET", "/foods/search?q=" + encodeURIComponent("ข้าวผัดหมู"))).json.foods;
+    const id = all[0].id;
+    await eater("POST", "/meals", { name: "ข้าวผัดหมู", mealType: "lunch", date: today, ingredients: [{ ...rice(300), foodId: id }] });
+    expect((await first(eater)).name).toBe("ข้าวผัดหมู");
+    expect((await first(other)).name).toBe(before);
   });
 
   it("คงข้อมูลหน่วยบริโภคในมื้ออาหารและรายการกินบ่อย", async () => {

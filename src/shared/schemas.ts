@@ -321,6 +321,8 @@ export interface DraftIngredient {
   serving: ServingInfo | null;
   packageG?: number | null;
   isLiquid?: boolean;
+  /** ที่มาของค่า มีเฉพาะตอนเลือกจากฐานข้อมูลอาหาร (มื้อเก่าอาจใช้ค่ารุ่นก่อน จึงไม่ใส่ให้) */
+  sourceNote?: string;
 }
 
 export interface BarcodeProductDto {

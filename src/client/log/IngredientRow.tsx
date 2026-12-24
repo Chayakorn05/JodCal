@@ -90,6 +90,7 @@ export function IngredientRow({
           {perServing ? `1 ${perServing.label} ประมาณ ${fmt(perServing.grams)} ${unitShort} · ` : ""}
           {fmt(item.ref.kcal!)} kcal ต่อ 100 {unitShort}
           {liquid && " · คิด 1 ml = 1 g"}
+          {item.sourceNote && <span className="source-note">ที่มา: {item.sourceNote}</span>}
           {fromBarcode && (
             <>
               {" · "}

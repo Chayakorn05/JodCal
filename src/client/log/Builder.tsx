@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { scaleNutrients, sumNutrients } from "../../shared/calc";
 import { LIMITS, type MealType } from "../../shared/constants";
+import { searchFoods, shortSource } from "../../shared/food-search";
 import {
   mealSchema,
   userFoodSchema,
@@ -19,6 +20,12 @@ import { compressImage } from "../image";
 import { Field, Icon, Notice, useAction } from "../ui";
 import { IngredientRow } from "./IngredientRow";
 import { draft, useDebounced, userFoodToDraft, type Draft } from "./shared";
+
+/** ที่มาของค่าแบบสั้น ถ้าเป็นค่าประมาณให้เห็นต่างจากค่าที่มีแหล่งอ้างอิง */
+function SourceLabel({ note }: { note: string }) {
+  const { label, estimated } = shortSource(note);
+  return <span className={estimated ? "food-source estimated" : "food-source"}>{label}</span>;
+}
 
 interface BuilderProps {
   mealType: MealType;
@@ -90,6 +97,12 @@ export function Builder({
     };
   }, [q]);
 
+  // เริ่มพิมพ์แล้วเลื่อนช่องค้นหาขึ้นบน ไม่งั้นแถบบันทึก (และแป้นพิมพ์บนมือถือ) บังผลการค้นหา
+  const searching = q !== "";
+  useEffect(() => {
+    if (searching) searchRef.current?.closest(".field")?.scrollIntoView({ block: "start" });
+  }, [searching, foods]);
+
   const add = (d: Draft) => {
     if (items.length >= LIMITS.maxIngredients) return setError(`ใส่ส่วนประกอบได้สูงสุด ${LIMITS.maxIngredients} รายการ`);
     setItems((list) => [...list, d]);
@@ -107,6 +120,7 @@ export function Builder({
         source: "food-catalog",
         foodId: f.id,
         serving: f.serving,
+        sourceNote: f.sourceNote,
       }),
     );
   const addUserFood = (f: UserFoodDto) => add(draft(userFoodToDraft(f)));
@@ -194,7 +208,7 @@ export function Builder({
     }
     return run(async () => {
       if (!ready) throw new Error("กรอกปริมาณและพลังงานของทุกส่วนประกอบก่อนบันทึก");
-      const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, ...rest }) => rest);
+      const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, sourceNote: _n, ...rest }) => rest);
       const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients, scanId });
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       const body = { ...parsed.data };
@@ -312,8 +326,7 @@ export function Builder({
         />
 
         {query.trim() && (() => {
-          const needle = query.trim().toLowerCase();
-          const myMatches = myFoods.filter((f) => f.name.toLowerCase().includes(needle));
+          const myMatches = searchFoods(myFoods, query);
           return (
             <ul className="list">
               {myMatches.map((f) => (
@@ -339,6 +352,8 @@ export function Builder({
                       {f.serving
                         ? `1 ${f.serving.label} ประมาณ ${fmt((f.per100g.kcal * f.serving.grams) / 100)} kcal`
                         : `${fmt(f.per100g.kcal)} kcal ต่อ 100 g`}
+                      {" · "}
+                      <SourceLabel note={f.sourceNote} />
                     </span>
                   </div>
                   <button type="button" className="icon soft" aria-label={`เพิ่ม ${f.name}`} onClick={() => addFood(f)}>

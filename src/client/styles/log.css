@@ -163,6 +163,15 @@
   font-size: 0.84rem;
   font-variant-numeric: tabular-nums;
 }
+.food-source {
+  white-space: nowrap;
+}
+.food-source.estimated {
+  border-bottom: 1px dashed currentColor;
+}
+.source-note {
+  display: block;
+}
 .item-kcal {
   color: var(--text);
   font-weight: 600;
