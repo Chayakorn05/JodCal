@@ -33,7 +33,7 @@ import {
   type MealRow,
   type UserFoodRow,
 } from "../db/schema";
-import { assertLoggableDate, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
+import { assertLoggableDate, createLimiter, dateQuery, HttpError, notFound, parseBody, type AppEnv, type Deps } from "../http";
 
 type MealData = z.output<typeof mealSchema>;
 
@@ -159,7 +159,9 @@ export async function loadMeals(db: Db, rows: MealRow[]): Promise<MealDto[]> {
   });
 }
 
-export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore }: Deps) {
+export function registerMealRoutes(api: Hono<AppEnv>, { db, config, images: imagesStore }: Deps) {
+  const allowImage = createLimiter(db, "image", config.imageLimit);
+
   /** ลบไฟล์ในที่เก็บรูปก่อน ถ้าสำเร็จจึงลบแถวในตาราง images เพื่อลองใหม่ได้เมื่อลบไฟล์ล้มเหลว */
   const deleteUserImages = async (userId: string, ids: string[]) => {
     if (ids.length === 0) return;
@@ -172,13 +174,31 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
     await db.delete(images).where(and(eq(images.userId, userId), inArray(images.id, ids)));
   };
 
-  /** server คำนวณสารอาหารใหม่เสมอ และใช้ค่าจากฐานข้อมูลอาหารแทนค่าที่หน้าเว็บส่งมา */
-  const buildIngredients = async (tx: Db, mealId: string, input: MealData["ingredients"]) => {
+  /**
+   * server คำนวณสารอาหารใหม่เสมอ และใช้ค่าจากฐานข้อมูลอาหารแทนค่าที่หน้าเว็บส่งมา
+   * stored = ส่วนประกอบเดิมของมื้อที่กำลังแก้: รายการที่ค่าอ้างอิงตรงกับที่เคยเก็บไว้ใช้ค่าเดิมต่อ
+   * แก้แค่ชื่อมื้อแล้วพลังงานจึงไม่เปลี่ยน แม้ค่าในฐานข้อมูลอาหารถูกปรับไปแล้ว
+   */
+  const buildIngredients = async (tx: Db, mealId: string, input: MealData["ingredients"], stored: IngredientRow[] = []) => {
     const rows: IngredientRow[] = [];
     for (let position = 0; position < input.length; position++) {
       const ing = input[position];
       let { ref, refAmount, unit } = ing;
-      if (ing.source === "food-catalog") {
+      const keepStored = stored.some(
+        (s) =>
+          s.source === ing.source &&
+          s.foodId === ing.foodId &&
+          s.unit === ing.unit &&
+          s.refAmount === ing.refAmount &&
+          s.refKcal === ing.ref.kcal &&
+          s.refCarbG === ing.ref.carbG &&
+          s.refSugarG === ing.ref.sugarG &&
+          s.refProteinG === ing.ref.proteinG &&
+          s.refFatG === ing.ref.fatG,
+      );
+      if (keepStored) {
+        // ref จากหน้าเว็บตรงกับที่ server เคยเก็บไว้เอง ใช้ได้เลย
+      } else if (ing.source === "food-catalog") {
         const food = ing.foodId
           ? (await tx.select().from(foods).where(eq(foods.id, ing.foodId)).limit(1))[0]
           : undefined;
@@ -217,6 +237,8 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
     }
     const kcal = sumNutrients(rows).kcal;
     if (kcal <= 0) throw new HttpError(400, "zero-energy", "พลังงานรวมของมื้อเป็น 0 จึงบันทึกไม่ได้");
+    if (kcal > LIMITS.mealKcalMax)
+      throw new HttpError(400, "too-much-energy", `พลังงานรวมเกิน ${LIMITS.mealKcalMax.toLocaleString("en-US")} kcal กรุณาตรวจปริมาณและหน่วยอีกครั้ง`);
     return { rows, kcal };
   };
 
@@ -247,6 +269,17 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
       // ไม่ให้การเก็บกวาดไฟล์ค้างขัดขวางการอัปโหลดรูปใหม่
       console.error(`[images] เก็บกวาดรูปกำพร้าไม่สำเร็จ userId=${userId}:`, e);
     }
+  };
+
+  /** ล็อกระดับผู้ใช้ก่อนนับ เพื่อไม่ให้คำขอพร้อมกันเพิ่มเกินจำนวนที่กำหนด */
+  const assertRoomForMeals = async (tx: Db, userId: string, date: string, adding: number) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`meals:${userId}`}, 0))`);
+    const [{ n }] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(meals)
+      .where(and(eq(meals.userId, userId), eq(meals.date, date)));
+    if (n + adding > LIMITS.maxMealsPerDay)
+      throw new HttpError(400, "too-many-meals", `บันทึกได้สูงสุด ${LIMITS.maxMealsPerDay} มื้อต่อวัน`);
   };
 
   const checkMeal = async (tx: Db, userId: string, input: MealData, currentMealId?: string) => {
@@ -320,7 +353,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
 
   api.get("/meals/history", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);
-    const page = Math.max(1, Math.floor(Number(c.req.query("page")) || 1));
+    const page = Math.min(10_000, Math.max(1, Math.floor(Number(c.req.query("page")) || 1)));
     const size = Math.min(50, Math.max(1, Math.floor(Number(c.req.query("size")) || 20)));
     const rows = await db
       .select()
@@ -361,6 +394,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
     const userId = c.get("user").id;
     const id = randomUUID();
     const { meal, rows, kcal } = await db.transaction(async (tx) => {
+      await assertRoomForMeals(tx, userId, input.date, 1);
       await checkMeal(tx, userId, input);
       const built = await buildIngredients(tx, id, input.ingredients);
       const [m] = await tx
@@ -427,6 +461,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
       });
     }
     const created = await db.transaction(async (tx) => {
+      await assertRoomForMeals(tx, userId, input.toDate, built.length);
       const insertedMeals: MealRow[] = [];
       for (const { meal, rows } of built) {
         const [m] = await tx.insert(meals).values(meal).returning();
@@ -451,8 +486,10 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
         .where(and(eq(meals.id, mealId), eq(meals.userId, userId)))
         .for("update");
       if (!old) throw notFound();
+      if (input.date !== old.date) await assertRoomForMeals(tx, userId, input.date, 1);
       await checkMeal(tx, userId, input, old.id);
-      const built = await buildIngredients(tx, old.id, input.ingredients);
+      const stored = await tx.select().from(mealIngredients).where(eq(mealIngredients.mealId, old.id));
+      const built = await buildIngredients(tx, old.id, input.ingredients, stored);
       const [updated] = await tx
         .update(meals)
         .set({ name: input.name, mealType: input.mealType, date: input.date, imageId: input.imageId, kcal: built.kcal })
@@ -486,6 +523,7 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, images: imagesStore 
     const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
     if (!isJpeg || bytes.length > LIMITS.imageMaxBytes) throw new HttpError(400, "bad-image", "รูปไม่ถูกต้องหรือใหญ่เกินไป");
     const userId = c.get("user").id;
+    if (!(await allowImage(userId))) throw new HttpError(429, "too-many-images", "เพิ่มรูปครบจำนวนของวันนี้แล้ว บันทึกมื้อโดยไม่ใส่รูปได้ตามปกติ");
     const id = randomBytes(16).toString("hex");
     await imagesStore.put(userId, id, bytes);
     try {

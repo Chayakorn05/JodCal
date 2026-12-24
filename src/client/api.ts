@@ -39,11 +39,15 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[]) {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
   useEffect(() => {
     let live = true;
-    const run = () =>
+    let latest = 0;
+    // รับเฉพาะคำตอบของคำขอล่าสุด คำตอบเก่าที่มาช้าจะได้ไม่ทับข้อมูลใหม่
+    const run = () => {
+      const seq = ++latest;
       load().then(
-        (data) => live && setState({ data }),
-        (e: Error) => live && setState((s) => ({ ...s, error: e.message })),
+        (data) => live && seq === latest && setState({ data }),
+        (e: Error) => live && seq === latest && setState((s) => ({ ...s, error: e.message })),
       );
+    };
     run();
     window.addEventListener(CHANGED, run);
     return () => {

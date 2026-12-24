@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useState, type ChangeEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type { MealType } from "../shared/constants";
 import { localToday } from "../shared/dates";
 import type { MealDto, Me } from "../shared/schemas";
-import { api, UNAUTHORIZED } from "./api";
+import { api, ApiError, UNAUTHORIZED } from "./api";
 import { compressImage } from "./image";
 import { Account } from "./pages/Account";
 import { Auth } from "./pages/Auth";
@@ -49,6 +49,7 @@ const pageFromHash = (): PageId => {
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState("");
   const [page, setPage] = useState<PageId>(pageFromHash);
   const [date, setDate] = useState(localToday);
   const [editing, setEditing] = useState<MealDto | null>(null);
@@ -67,8 +68,37 @@ export function App() {
     }
   };
 
+  const loadMe = () => {
+    setLoadError("");
+    api<Me>("GET", "/auth/me").then(updateMe, (e: Error) => {
+      // 401 เท่านั้นที่แปลว่ายังไม่ได้ล็อกอิน อย่างอื่นคือเน็ตหรือเซิร์ฟเวอร์มีปัญหา
+      if (e instanceof ApiError && e.status === 401) updateMe(null);
+      else setLoadError(e.message);
+    });
+  };
+
+  // เปิดแอปค้างข้ามคืน: ถ้ากำลังดู "วันนี้" อยู่ ให้เลื่อนเป็นวันใหม่ มื้อเช้าจะได้ไม่ไปลงของเมื่อวาน
+  const todayRef = useRef(localToday());
   useEffect(() => {
-    api<Me>("GET", "/auth/me").then(updateMe, () => updateMe(null));
+    const roll = () => {
+      const before = todayRef.current;
+      const now = localToday();
+      if (now === before) return;
+      todayRef.current = now;
+      setDate((d) => (d === before ? now : d));
+    };
+    const timer = setInterval(roll, 30_000);
+    document.addEventListener("visibilitychange", roll);
+    window.addEventListener("focus", roll);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", roll);
+      window.removeEventListener("focus", roll);
+    };
+  }, []);
+
+  useEffect(() => {
+    loadMe();
     const onHash = () => {
       const next = pageFromHash();
       setPage(next);
@@ -88,6 +118,15 @@ export function App() {
     window.scrollTo(0, 0);
   }, [page]);
 
+  if (me === undefined && loadError)
+    return (
+      <div className="splash">
+        <p>เปิดแอปไม่สำเร็จ: {loadError}</p>
+        <button type="button" className="primary" onClick={loadMe}>
+          ลองใหม่
+        </button>
+      </div>
+    );
   if (me === undefined) return <p className="splash">กำลังโหลด…</p>;
   if (me === null) return <Auth onDone={updateMe} />;
 

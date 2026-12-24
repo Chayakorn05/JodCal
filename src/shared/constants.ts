@@ -72,6 +72,9 @@ export const LIMITS = {
   minAgeForEstimate: 18,
   maxIngredients: 20,
   maxUserFoods: 200,
+  maxMealsPerDay: 50,
+  /** สูงกว่านี้มักเป็นการใส่หน่วยผิด เช่น 500 จานแทน 500 กรัม */
+  mealKcalMax: 20000,
   historyDays: 366,
   imageMaxBytes: 300 * 1024,
   imageMaxSide: 768,

@@ -201,7 +201,7 @@ export function registerAuthRoutes(api: Hono<AppEnv>, deps: Deps): MiddlewareHan
       // ตารางนี้ไม่ผูกกับ users จึงต้องลบเอง รวมแถวที่มีอีเมลของผู้ใช้
       await tx
         .delete(rateLimitHits)
-        .where(inArray(rateLimitHits.key, [`ai:${user.id}`, `login:email:${user.email}`, `push:${user.id}`, `barcode:${user.id}`]));
+        .where(inArray(rateLimitHits.key, [`ai:${user.id}`, `login:email:${user.email}`, `push:${user.id}`, `barcode:${user.id}`, `image:${user.id}`]));
       await tx.delete(users).where(eq(users.id, user.id));
     });
     // บัญชีถูกลบไปแล้ว ถ้าลบรูปไม่สำเร็จ ให้บันทึกไว้ให้ผู้ดูแลลบเอง ไม่ตอบผู้ใช้ว่าล้มเหลว
