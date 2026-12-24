@@ -516,7 +516,7 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect(await find("ไข่ไก่")).toEqual(["ไข่ต้ม"]);
     expect(await find("ban")).toEqual(["กล้วยหอม"]);
     // ใกล้เคียงคำค้นมากกว่ามาก่อน: "white rice" สั้นกว่า "white bread"
-    expect(await find("white")).toEqual(["ข้าวสวย", "ขนมปังขาว"]);
+    expect((await find("white")).slice(0, 2)).toEqual(["ข้าวสวย", "ขนมปังขาว"]);
     expect(await find("%")).toEqual([]);
     expect(await find("กระเพราหมู")).toContain("ข้าวกะเพราหมูสับ");
   });
@@ -581,10 +581,14 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect((await call("GET", `/images/${img1}`)).status).toBe(200);
   });
 
-  it("ฐานข้อมูลอาหารมี 100 รายการ คงลำดับเดิม 28 รายการแรก และค้นหาเมนูไทยใหม่ได้", async () => {
-    expect(FOOD_SEED).toHaveLength(100);
+  it("ฐานข้อมูลอาหารมี 227 รายการ คงลำดับเดิม 100 รายการแรก และค้นหาเมนูไทยใหม่ได้", async () => {
+    expect(FOOD_SEED).toHaveLength(227);
     expect(FOOD_SEED[0][0]).toBe("ข้าวสวย");
     expect(FOOD_SEED[27][0]).toBe("มันฝรั่งต้ม");
+    // ID ผูกกับตำแหน่ง ถ้าแทรกหรือสลับ มื้อเก่าจะชี้ไปอาหารอื่น
+    expect(FOOD_SEED[42][0]).toBe("ข้าวกะเพราหมูสับ");
+    expect(FOOD_SEED[99][0]).toBe("เวย์โปรตีน");
+    expect(FOOD_SEED.slice(100).filter((f) => !/usda:\d+/.test(f[4] ?? ""))).toEqual([]);
     // ป้ายแหล่งที่มาต้องไม่อ้าง USDA กับรายการที่ยังไม่ได้ตรวจ
     expect(new Set(USDA_FDC_IDS).size).toBe(28);
     expect(seedSourceNote(27)).toContain("170438");
@@ -596,6 +600,7 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     const sourced = FOOD_SEED.flatMap((f, i) => (f[4] ? [seedSourceNote(i)] : []));
     expect(sourced.filter((n) => !/รหัส \w+/.test(n))).toEqual([]);
 
+    const USDA_ROWS = new Set(FOOD_SEED.slice(100).map((f) => f[0]));
     const names = new Set<string>();
     const aliases = new Set<string>();
     for (const [name, list, [kcal, carbG, sugarG, proteinG, fatG], serving] of FOOD_SEED) {
@@ -614,8 +619,9 @@ describe("อาหาร ออกกำลังกาย และสรุ�
       expect(carbG).toBeLessThanOrEqual(100);
       expect(carbG + proteinG + fatG).toBeLessThanOrEqual(100);
       if (serving) expect(serving[1]).toBeGreaterThan(0);
-      // แคลอรีต้องสอดคล้องกับคาร์บ โปรตีน และไขมัน (เผื่อใยอาหารและการปัดเศษ)
-      expect(Math.abs(4 * carbG + 4 * proteinG + 9 * fatG - kcal), name).toBeLessThanOrEqual(Math.max(10, kcal * 0.15));
+      // แคลอรีต้องสอดคล้องกับคาร์บ โปรตีน และไขมัน (เผื่อใยอาหารและการปัดเศษ USDA คิดผักและถั่วด้วยตัวคูณเฉพาะ จึงเผื่อมากกว่า)
+      if (name === "เบียร์" || name === "ไวน์แดง") continue; // พลังงานส่วนใหญ่มาจากแอลกอฮอล์
+      expect(Math.abs(4 * carbG + 4 * proteinG + 9 * fatG - kcal), name).toBeLessThanOrEqual(Math.max(10, kcal * (USDA_ROWS.has(name) ? 0.25 : 0.15)));
     }
 
     const { signUp } = setup();
