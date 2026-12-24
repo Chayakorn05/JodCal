@@ -71,6 +71,16 @@ const QUERIES: [query: string, expected: string][] = [
   ["pad thai", "ผัดไทยกุ้งสด"],
   ["Chicken Breast", "อกไก่สุก"],
   ["อกไก่", "อกไก่สุก"],
+  ["สตอเบอรี่", "สตรอว์เบอร์รี"],
+  ["สตรอเบอรี่", "สตรอว์เบอร์รี"],
+  ["ช๊อคโกแลต", "ช็อกโกแลตนม"],
+  ["พิซซา", "พิซซ่าชีส"],
+  ["เฟรนฟราย", "เฟรนช์ฟรายส์"],
+  ["แฮมเบอเกอร์", "แฮมเบอร์เกอร์"],
+  ["สปาเก็ตตี้", "พาสต้าสุก"],
+  ["ไอติม", "ไอศกรีมวานิลลา"],
+  ["ไข่ขาว", "ไข่ขาว"],
+  ["ปลาหมึก", "ปลาหมึกสด"],
 ];
 
 describe("ค้นหาอาหาร", () => {
@@ -91,13 +101,13 @@ describe("ค้นหาอาหาร", () => {
   });
 
   it("คำที่ไม่ใช่อาหารในฐานข้อมูลต้องไม่ได้ผลมั่ว ๆ", () => {
-    for (const q of ["พิซซ่า", "ซูชิ", "สเต๊ก", "ช็อกโกแลต", "ไอศกรีม", "ทุเรียน", "แฮมเบอร์เกอร์", "xyz", "%", "(", "   "]) expect(top(q), q).toEqual([]);
+    for (const q of ["ซูชิ", "ราเมง", "ทาโก้", "มัสมั่น", "xyz", "%", "(", "   "]) expect(top(q), q).toEqual([]);
   });
 
   it("บอกที่มาแบบสั้น และแยกค่าประมาณ", () => {
     const labels = FOOD_SEED.map((_, i) => shortSource(seedSourceNote(i)));
     expect(labels[0]).toEqual({ label: "USDA", estimated: false });
-    expect(labels.filter((l) => l.label === "ค่าประมาณ")).toHaveLength(16);
-    expect(labels.filter((l) => l.label.includes("ใกล้เคียง"))).toHaveLength(10);
+    expect(labels.filter((l) => l.label === "ค่าประมาณ")).toHaveLength(14);
+    expect(labels.filter((l) => l.label.includes("ใกล้เคียง"))).toHaveLength(14);
   });
 });

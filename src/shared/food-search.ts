@@ -49,7 +49,7 @@ function rank(query: string, words: string[], food: Searchable): Rank | null {
   const consider = (tier: number, cost: number) => {
     if (!best || tier < best.tier || (tier === best.tier && cost < best.cost)) best = { tier, cost };
   };
-  const maxTypos = query.length >= 8 ? 2 : query.length >= 4 ? 1 : 0;
+  const maxTypos = query.length >= 8 ? 2 : query.length >= 5 ? 1 : 0;
   [food.name, ...(food.aliases ?? [])].forEach((raw, i) => {
     const key = foldFoodText(raw);
     if (!key) return;
