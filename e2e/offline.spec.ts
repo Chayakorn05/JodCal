@@ -122,10 +122,14 @@ test("มีเวอร์ชันใหม่: หน้าที่เปิ
   cpSync("dist", v1, { recursive: true });
   cpSync("dist", v2, { recursive: true });
   const entry = readFileSync("dist/index.html", "utf8").match(/assets\/(index-[^"]+\.js)/)![1];
-  renameSync(path.join(v2, "assets", entry), path.join(v2, "assets", "index-NEXT.js"));
-  for (const f of ["index.html", "sw.js", ...readdirSync(path.join(v2, "assets")).filter((n) => n.endsWith(".js")).map((n) => `assets/${n}`)]) {
+  // build จริงเปลี่ยนชื่อทุกไฟล์ที่อ้างถึงไฟล์หลักด้วย ถ้าเปลี่ยนแค่ไฟล์หลักจะได้ React สองชุดปนกัน
+  const next = (n: string) => n.replace(/\.js$/, "NEXT.js");
+  const scripts = readdirSync(path.join(v2, "assets")).filter((n) => n.endsWith(".js") && !n.startsWith("esm-"));
+  for (const n of scripts) renameSync(path.join(v2, "assets", n), path.join(v2, "assets", next(n)));
+  for (const f of ["index.html", "sw.js", ...scripts.map((n) => `assets/${next(n)}`)]) {
     const file = path.join(v2, f);
-    writeFileSync(file, readFileSync(file, "utf8").replaceAll(entry, "index-NEXT.js").replace(/"version":"\w+"/, '"version":"next"'));
+    const text = scripts.reduce((t, n) => t.replaceAll(n, next(n)), readFileSync(file, "utf8"));
+    writeFileSync(file, text.replace(/"version":"\w+"/, '"version":"next"'));
   }
   let current = v1;
   const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json", ".svg": "image/svg+xml" };
@@ -154,7 +158,7 @@ test("มีเวอร์ชันใหม่: หน้าที่เปิ
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(update).toBeVisible();
     await update.click();
-    await expect.poll(running).toBe("index-NEXT.js");
+    await expect.poll(running).toBe(next(entry));
     await expect(update).toHaveCount(0);
 
     // เปิดใหม่ตามปกติ: ได้เวอร์ชันล่าสุดเลยโดยไม่ต้องกดอะไร และไม่มีปุ่มค้าง

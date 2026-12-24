@@ -43,6 +43,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@electric-sql/pglite": "^0.6.3",
     "@fontsource-variable/anuphan": "^5.3.1",
     "@playwright/test": "^1.66.1",

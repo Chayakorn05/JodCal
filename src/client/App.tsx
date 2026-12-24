@@ -1,19 +1,45 @@
-import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { Component, createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { MealType } from "../shared/constants";
 import { localToday } from "../shared/dates";
 import type { MealDto, Me } from "../shared/schemas";
 import { api, ApiError, UNAUTHORIZED } from "./api";
 import { compressImage } from "./image";
-import { Account } from "./pages/Account";
-import { Auth } from "./pages/Auth";
 import { Home } from "./pages/Home";
-import { Log } from "./pages/Log";
-import { Progress } from "./pages/Progress";
-import { Setup } from "./pages/Setup";
 import { StatusBar, UpdateNotice } from "./StatusBar";
 import { cachedAt, clearCachedResponses, clearLocalData, readLocal, rememberResponse, writeLocal } from "./storage";
 import { refreshPending } from "./outbox";
 import { ConfirmHost, Icon, Notice, Sheet, useAction, type IconName } from "./ui";
+
+// หน้าแรกอยู่ในไฟล์หลัก ที่เหลือโหลดแยก แล้วเตรียมไว้ให้เมื่อหน้าแรกพร้อมแล้ว
+const loadLog = () => import("./pages/Log");
+const loadProgress = () => import("./pages/Progress");
+const loadAccount = () => import("./pages/Account");
+const Log = lazy(() => loadLog().then((m) => ({ default: m.Log })));
+const Progress = lazy(() => loadProgress().then((m) => ({ default: m.Progress })));
+const Account = lazy(() => loadAccount().then((m) => ({ default: m.Account })));
+const Auth = lazy(() => import("./pages/Auth").then((m) => ({ default: m.Auth })));
+const Setup = lazy(() => import("./pages/Setup").then((m) => ({ default: m.Setup })));
+
+const Loading = () => <p className="splash">กำลังโหลด…</p>;
+
+/** โหลดไฟล์ของหน้าไม่ได้ เช่น เน็ตหลุด หรือเว็บอัปเดตจนไฟล์เก่าไม่มีแล้ว: ให้ลองใหม่ ไม่ปล่อยเป็นจอว่าง */
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return <Suspense fallback={<Loading />}>{this.props.children}</Suspense>;
+    return (
+      <div className="splash">
+        <p>เปิดหน้านี้ไม่สำเร็จ</p>
+        <button type="button" className="primary" onClick={() => window.location.reload()}>
+          ลองใหม่
+        </button>
+      </div>
+    );
+  }
+}
 
 const PAGES: readonly { id: string; label: string; icon: IconName }[] = [
   { id: "home", label: "หน้าแรก", icon: "home" },
@@ -134,6 +160,12 @@ export function App() {
     return () => clearTimeout(timer);
   }, [userId]);
 
+  useEffect(() => {
+    if (!userId) return;
+    const timer = setTimeout(() => [loadLog, loadProgress, loadAccount].forEach((load) => void load().catch(() => {})), 800);
+    return () => clearTimeout(timer);
+  }, [userId]);
+
   // เปลี่ยนหน้าแล้วเริ่มจากบนสุดเสมอ
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -148,19 +180,26 @@ export function App() {
         </button>
       </div>
     );
-  if (me === undefined) return <p className="splash">กำลังโหลด…</p>;
+  if (me === undefined) return <Loading />;
   if (me === null)
     return (
       <>
         <UpdateNotice />
-        <Auth onDone={updateMe} />
+        <PageBoundary>
+          <Auth onDone={updateMe} />
+        </PageBoundary>
       </>
     );
 
   // บัญชีใหม่ที่ยังไม่มีข้อมูลร่างกาย: พาไปตั้งค่าครั้งแรกก่อน
   // ไม่ดูน้ำหนัก เพราะลบรายการน้ำหนักจนหมดได้ภายหลัง และไม่ควรถูกพากลับมาตั้งค่าใหม่
   const needsSetup = me.sex == null || me.age == null || me.heightCm == null;
-  if (needsSetup && !skipSetup) return <Setup me={me} onDone={updateMe} onSkip={() => setSkipSetup(true)} />;
+  if (needsSetup && !skipSetup)
+    return (
+      <PageBoundary>
+        <Setup me={me} onDone={updateMe} onSkip={() => setSkipSetup(true)} />
+      </PageBoundary>
+    );
 
   const go = (p: PageId) => {
     window.location.hash = `/${p}`;
@@ -188,10 +227,12 @@ export function App() {
     <Ctx.Provider value={{ me, setMe: updateMe, date, setDate, editing, setEditing, go, intent, setIntent, openAdd }}>
       <StatusBar userId={me.id} />
       <main key={page}>
-        {page === "home" && <Home />}
-        {page === "log" && <Log />}
-        {page === "progress" && <Progress />}
-        {page === "account" && <Account />}
+        <PageBoundary>
+          {page === "home" && <Home />}
+          {page === "log" && <Log />}
+          {page === "progress" && <Progress />}
+          {page === "account" && <Account />}
+        </PageBoundary>
       </main>
       <nav className="tabs" aria-label="เมนูหลัก">
         <div>
