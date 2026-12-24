@@ -109,7 +109,7 @@ export function IngredientRow({
             </span>
             <Num value={item.ref.kcal} placeholder="ต้องกรอก" onChange={(v) => onChange({ ...item, ref: { ...item.ref, kcal: v } })} />
           </label>
-          <details open={MACROS.some((k) => item.ref[k] != null)}>
+          <details open={item.source !== "ai-estimate" && MACROS.some((k) => item.ref[k] != null)}>
             <summary>สารอาหารอื่น{refLabel} (ไม่บังคับ)</summary>
             <div className="nutrient-grid">
               {MACROS.map((k) => (

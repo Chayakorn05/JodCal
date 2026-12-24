@@ -4,7 +4,7 @@ import { ACTIVITY_LEVELS, GOAL_MODES, type ActivityLevel, type GoalMode } from "
 import { localToday } from "../../shared/dates";
 import { profileSchema, weightLogSchema, type Me } from "../../shared/schemas";
 import { api, fmt } from "../api";
-import { Field, Notice, Num, useAction } from "../ui";
+import { confirmBody, Field, Notice, Num, useAction } from "../ui";
 
 export const ACTIVITY_HINTS: Record<ActivityLevel, string> = {
   low: "นั่งทำงานเป็นส่วนใหญ่",
@@ -43,10 +43,12 @@ export function Setup({ me, onDone, onSkip }: { me: Me; onDone: (me: Me) => void
     return { ok: true as const, profile: profile.data, weight: weight.data };
   };
 
-  const nextStep = () => {
+  const nextStep = async () => {
     if (step === 0) {
       const check = validateBody();
       if (!check.ok) return setError(check.message);
+      setError("");
+      if (!(await confirmBody(weightKg, heightCm))) return;
     }
     setError("");
     setStep((s) => Math.min(STEPS.length - 1, s + 1));

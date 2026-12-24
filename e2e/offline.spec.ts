@@ -85,13 +85,13 @@ test("ฟอร์มที่กรอกค้างไม่หายเม�
   await page.getByRole("button", { name: "ค้นหาอาหาร" }).click();
   await page.getByLabel("บันทึกของวันที่").fill(today(-1));
   await addFood(page, "ข้าวมันไก่");
-  await page.getByPlaceholder("เช่น ข้าวมันไก่ (เว้นว่างได้)").fill("มื้อค้าง");
+  await page.getByRole("textbox", { name: "ชื่อมื้อ" }).fill("มื้อค้าง");
   await page.reload();
   await expect(page.getByText("มีมื้อที่ยังกรอกไม่เสร็จ")).toBeVisible();
   await page.waitForTimeout(700);
   await page.screenshot({ path: "test-results/draft.png" });
   await page.getByRole("button", { name: "ทำต่อ" }).click();
-  await expect(page.getByPlaceholder("เช่น ข้าวมันไก่ (เว้นว่างได้)")).toHaveValue("มื้อค้าง");
+  await expect(page.getByRole("textbox", { name: "ชื่อมื้อ" })).toHaveValue("มื้อค้าง");
   await page.getByRole("button", { name: "บันทึกมื้อนี้" }).click();
   await expect(page.getByRole("navigation", { name: "เมนูหลัก" })).toBeVisible();
   await expect.poll(async () => (await summary(page, today(-1))).meals.map((m) => m.name)).toEqual(["มื้อค้าง"]);

@@ -308,7 +308,7 @@ export function Home() {
             ยกเลิก
           </button>
           <button type="button" className="primary" disabled={copyAct.busy || fromDate === date} onClick={() => copyMeals()}>
-            คัดลอกมาวันนี้
+            {date === today ? "คัดลอกมาวันนี้" : `คัดลอกมาลง${relativeThaiDate(date, today)}`}
           </button>
         </div>
       </Sheet>
@@ -415,7 +415,8 @@ function SummaryCard({ data }: { data: DailySummary }) {
   const circumference = 2 * Math.PI * radius;
 
   const hasGoal = data.goal != null && data.goal.kcal > 0;
-  const remaining = data.remainingKcal ?? 0;
+  // คิดจากเลขที่ปัดแล้วตามที่แสดง "กินแล้ว" บวก "เหลืออีก" จะได้เท่ากับเป้าพอดี
+  const remaining = hasGoal ? Math.round(data.goal!.kcal) - Math.round(data.totals.kcal) : 0;
   const over = hasGoal && remaining < 0;
   const ratio = hasGoal ? Math.min(1, Math.max(0, data.totals.kcal / data.goal!.kcal)) : 0;
   const offset = circumference * (1 - ratio);

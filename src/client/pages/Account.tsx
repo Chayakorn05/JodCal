@@ -26,7 +26,7 @@ import {
   type PushSupportState,
 } from "../push";
 import { clearLocalData } from "../storage";
-import { confirmAction, Field, Icon, Notice, Num, Sheet, useAction, type IconName } from "../ui";
+import { confirmAction, confirmBody, Field, Icon, Notice, Num, Sheet, useAction, type IconName } from "../ui";
 
 type AccountSheet = "profile" | "goal" | "reminders" | "password" | "delete" | null;
 
@@ -238,6 +238,7 @@ function ProfileForm({ onNavigate }: { onNavigate: () => void }) {
 
   const save = async () => {
     setSaved(false);
+    if (heightCm !== me.heightCm && !(await confirmBody(me.weightKg, heightCm))) return;
     const ok = await run(async () => {
       const parsed = profileSchema.safeParse({ name, sex, age, heightCm });
       if (!parsed.success) throw new Error("กรอกชื่อ เพศ อายุ (1–120) และส่วนสูง (30–250 ซม.) ให้ครบ");

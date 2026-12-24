@@ -198,6 +198,7 @@ export function App() {
     return (
       <PageBoundary>
         <Setup me={me} onDone={updateMe} onSkip={() => setSkipSetup(true)} />
+        <ConfirmHost />
       </PageBoundary>
     );
 

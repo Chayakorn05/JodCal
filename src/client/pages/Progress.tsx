@@ -6,10 +6,10 @@ import { ON_TARGET_RATIO, RANGES, rangeStats, weeklyWeightChange, weightTrend, t
 import { api, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
 import { EnergyBars, LineChart } from "../Charts";
-import { confirmAction, Field, Icon, Notice, Num, Sheet, useAction } from "../ui";
+import { confirmAction, confirmBody, Field, Icon, Notice, Num, Sheet, useAction } from "../ui";
 
 export function Progress() {
-  const { me, setMe, date } = useApp();
+  const { me, setMe } = useApp();
   const today = localToday();
   const [logOpen, setLogOpen] = useState(false);
   const [day, setDay] = useState(today);
@@ -27,6 +27,7 @@ export function Progress() {
   };
 
   const save = async () => {
+    if (!(await confirmBody(weightKg, me.heightCm))) return;
     const ok = await run(async () => {
       const parsed = weightLogSchema.safeParse({ date: day, weightKg });
       if (!parsed.success) throw new Error("น้ำหนักต้องอยู่ระหว่าง 20–500 กก.");
@@ -156,7 +157,7 @@ export function Progress() {
         )}
       </section>
 
-      <EnergySummary end={date} />
+      <EnergySummary end={today} />
 
       <Sheet open={logOpen} title="บันทึกน้ำหนัก" onClose={() => setLogOpen(false)}>
         {me.heightCm == null ? (
