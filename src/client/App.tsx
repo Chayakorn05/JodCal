@@ -92,7 +92,8 @@ export function App() {
   if (me === null) return <Auth onDone={updateMe} />;
 
   // บัญชีใหม่ที่ยังไม่มีข้อมูลร่างกาย: พาไปตั้งค่าครั้งแรกก่อน
-  const needsSetup = me.sex == null || me.age == null || me.heightCm == null || me.weightKg == null;
+  // ไม่ดูน้ำหนัก เพราะลบรายการน้ำหนักจนหมดได้ภายหลัง และไม่ควรถูกพากลับมาตั้งค่าใหม่
+  const needsSetup = me.sex == null || me.age == null || me.heightCm == null;
   if (needsSetup && !skipSetup) return <Setup me={me} onDone={updateMe} onSkip={() => setSkipSetup(true)} />;
 
   const go = (p: PageId) => {
