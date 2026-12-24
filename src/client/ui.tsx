@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import type { MealType } from "../shared/constants";
 import { addDays, relativeThaiDate, localToday } from "../shared/dates";
 import { errorText } from "./api";
@@ -7,6 +7,14 @@ type NumProps = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"
   value: number | null;
   onChange: (v: number | null) => void;
 };
+
+/** มือถือและแท็บเล็ต: แยกปุ่มถ่ายกับปุ่มเลือก เพราะตัวเลือกรูปของ Android รุ่นใหม่ไม่มีกล้องให้ */
+export const HAS_CAMERA_BUTTON = window.matchMedia("(pointer: coarse)").matches;
+
+/** ช่องรับรูปที่ซ่อนอยู่ในปุ่ม camera = เปิดกล้องทันที ไม่ใส่ = เปิดคลังรูป */
+export function PhotoInput({ camera, ...rest }: { camera?: boolean; disabled?: boolean; onChange: (e: ChangeEvent<HTMLInputElement>) => void }) {
+  return <input type="file" accept="image/*" capture={camera ? "environment" : undefined} className="visually-hidden" {...rest} />;
+}
 
 export function Num({ value, onChange, ...rest }: NumProps) {
   return (
@@ -109,6 +117,7 @@ const ICONS = {
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
   chevronLeft: "M15 6l-6 6 6 6",
   chevronRight: "M9 6l6 6-6 6",
+  image: "M4 5h16v14H4zM4 16l4.5-4.5 4 4L15 13l5 5M15.5 9.5h.01",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
   barcode: "M4 6v12M8 6v12M11 6v12M15 6v12M17 6v12M20 6v12",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",

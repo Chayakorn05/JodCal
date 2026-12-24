@@ -2,54 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { normalizeBarcode } from "../shared/barcode";
 import type { BarcodeLookupResult, BarcodeProductDto, DraftIngredient } from "../shared/schemas";
 import { api, errorText } from "./api";
+import { createBarcodeReader } from "./barcodeReader";
 import { Icon, Notice } from "./ui";
-
-interface DetectedBarcode {
-  rawValue?: string;
-}
-
-interface BarcodeDetectorLike {
-  detect(source: ImageBitmapSource): Promise<DetectedBarcode[]>;
-}
-
-interface BarcodeDetectorConstructor {
-  new (options?: { formats?: string[] }): BarcodeDetectorLike;
-  getSupportedFormats?: () => Promise<string[]>;
-}
-
-interface ZxingReaderLike {
-  decode(element: HTMLVideoElement | HTMLImageElement): { getText(): string };
-}
-
-type DecoderEngine =
-  | { kind: "native"; detector: BarcodeDetectorLike }
-  | { kind: "zxing"; reader: ZxingReaderLike };
-
-const TARGET_FORMATS = ["ean_13", "ean_8", "upc_a"] as const;
-
-async function createDecoderEngine(): Promise<DecoderEngine> {
-  const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
-  if (Detector) {
-    try {
-      const supported = Detector.getSupportedFormats ? await Detector.getSupportedFormats() : [];
-      if (supported.includes("ean_13")) {
-        const formats = TARGET_FORMATS.filter((f) => supported.includes(f));
-        return { kind: "native", detector: new Detector({ formats }) };
-      }
-    } catch {
-      // Fallback ไปใช้ @zxing/browser ด้านล่าง
-    }
-  }
-
-  // โหลด @zxing/browser และ @zxing/library แบบ dynamic import เพื่อแยก chunk และจำกัดเฉพาะ 1D EAN/UPC
-  const [{ BrowserMultiFormatOneDReader, BarcodeFormat }, { DecodeHintType }] = await Promise.all([
-    import("@zxing/browser"),
-    import("@zxing/library"),
-  ]);
-  const hints = new Map();
-  hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A]);
-  return { kind: "zxing", reader: new BrowserMultiFormatOneDReader(hints) };
-}
 
 function cameraErrorMessage(err: unknown): string {
   if (!window.isSecureContext) {
@@ -224,7 +178,7 @@ export function BarcodeScanner({ open, onClose, onResult }: BarcodeScannerProps)
           else stream = s;
           return s;
         });
-        const [acquiredStream, engine] = await Promise.all([camera, createDecoderEngine()]);
+        const [acquiredStream, read] = await Promise.all([camera, createBarcodeReader({ live: true })]);
         if (cancelled) return;
 
         const video = videoRef.current;
@@ -244,24 +198,8 @@ export function BarcodeScanner({ open, onClose, onResult }: BarcodeScannerProps)
           if (cancelled) return;
           if (!busyRef.current && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
             try {
-              let raw: string | null = null;
-              if (engine.kind === "native") {
-                const hits = await engine.detector.detect(video);
-                for (const h of hits) {
-                  if (h.rawValue && normalizeBarcode(h.rawValue)) {
-                    raw = h.rawValue;
-                    break;
-                  }
-                }
-              } else {
-                try {
-                  raw = engine.reader.decode(video).getText();
-                } catch {
-                  // ยังไม่พบบาร์โค้ดในเฟรมนี้
-                }
-              }
+              const code = await read(video);
               if (cancelled) return;
-              const code = raw ? normalizeBarcode(raw) : null;
               if (code) {
                 cleanup();
                 void lookupCode(code);
@@ -325,26 +263,9 @@ export function BarcodeScanner({ open, onClose, onResult }: BarcodeScannerProps)
       });
       if (img.decode) await img.decode().catch(() => {});
 
-      const engine = await createDecoderEngine();
-      let raw: string | null = null;
-      if (engine.kind === "native") {
-        const hits = await engine.detector.detect(img);
-        for (const h of hits) {
-          if (h.rawValue && normalizeBarcode(h.rawValue)) {
-            raw = h.rawValue;
-            break;
-          }
-        }
-      } else {
-        try {
-          raw = engine.reader.decode(img).getText();
-        } catch {
-          raw = null;
-        }
-      }
-
+      const read = await createBarcodeReader({ live: false });
+      const code = await read(img);
       if (session !== sessionRef.current) return;
-      const code = raw ? normalizeBarcode(raw) : null;
       if (!code) {
         setLookupError("ไม่พบบาร์โค้ดในรูปนี้ ลองรูปที่ชัดขึ้นหรือพิมพ์เลขบาร์โค้ดแทน");
         return;

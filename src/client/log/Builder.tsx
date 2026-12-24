@@ -18,7 +18,7 @@ import { BarcodeScanner } from "../BarcodeScanner";
 import { api, fmt, isOffline, notifyChanged } from "../api";
 import { compressImage } from "../image";
 import { createMeal } from "../outbox";
-import { Field, Icon, Notice, useAction } from "../ui";
+import { Field, HAS_CAMERA_BUTTON, Icon, Notice, PhotoInput, useAction } from "../ui";
 import { IngredientRow } from "./IngredientRow";
 import { clearMealDraft, draft, saveMealDraft, useDebounced, userFoodToDraft, type Draft, type MealDraft } from "./shared";
 
@@ -261,10 +261,17 @@ export function Builder({
         <div className="photo">
           {preview && <img src={preview} alt="รูปอาหาร" />}
           <div className="photo-actions">
+            {HAS_CAMERA_BUTTON && (
+              <label className="button">
+                <Icon name="camera" size={18} />
+                {preview ? "ถ่ายใหม่" : "ถ่ายรูป"}
+                <PhotoInput camera onChange={pickPhoto} />
+              </label>
+            )}
             <label className="button">
-              <Icon name="camera" size={18} />
-              {preview ? "เปลี่ยนรูป" : me.aiEnabled ? "ถ่ายหรือเลือกรูปให้ AI วิเคราะห์" : "เพิ่มรูปอาหาร"}
-              <input type="file" accept="image/*" className="visually-hidden" onChange={pickPhoto} />
+              <Icon name="image" size={18} />
+              {preview ? "เปลี่ยนรูป" : HAS_CAMERA_BUTTON ? "เลือกรูป" : me.aiEnabled ? "เลือกรูปให้ AI วิเคราะห์" : "เพิ่มรูปอาหาร"}
+              <PhotoInput onChange={pickPhoto} />
             </label>
             {preview && (
               <button type="button" className="link" onClick={() => (setPhoto(null), setImageId(null), setScanId(null))}>

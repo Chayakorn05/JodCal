@@ -8,7 +8,7 @@ import { Home } from "./pages/Home";
 import { StatusBar, UpdateNotice } from "./StatusBar";
 import { cachedAt, clearCachedResponses, clearLocalData, readLocal, rememberResponse, writeLocal } from "./storage";
 import { refreshPending } from "./outbox";
-import { ConfirmHost, Icon, Notice, Sheet, useAction, type IconName } from "./ui";
+import { ConfirmHost, HAS_CAMERA_BUTTON, Icon, Notice, PhotoInput, Sheet, useAction, type IconName } from "./ui";
 
 // หน้าแรกอยู่ในไฟล์หลัก ที่เหลือโหลดแยก แล้วเตรียมไว้ให้เมื่อหน้าแรกพร้อมแล้ว
 const loadLog = () => import("./pages/Log");
@@ -267,8 +267,8 @@ function AddSheet({ open, onClose, onPick, aiEnabled }: { open: boolean; onClose
       <div className="add-grid">
         <label className="button lunch">
           <Icon name="camera" size={26} />
-          {busy ? "กำลังเตรียมรูป…" : aiEnabled ? "สแกนจากรูป" : "ถ่ายหรือเลือกรูป"}
-          <input type="file" accept="image/*" className="visually-hidden" disabled={busy} onChange={pickPhoto} />
+          {busy ? "กำลังเตรียมรูป…" : HAS_CAMERA_BUTTON ? (aiEnabled ? "ถ่ายรูปให้ AI" : "ถ่ายรูป") : aiEnabled ? "สแกนจากรูป" : "เลือกรูป"}
+          <PhotoInput camera={HAS_CAMERA_BUTTON} disabled={busy} onChange={pickPhoto} />
         </label>
         <button type="button" className="breakfast" onClick={() => onPick({ kind: "search" })}>
           <Icon name="search" size={26} />
@@ -284,6 +284,13 @@ function AddSheet({ open, onClose, onPick, aiEnabled }: { open: boolean; onClose
         </button>
       </div>
       <Notice>{error}</Notice>
+      {HAS_CAMERA_BUTTON && (
+        <label className="button">
+          <Icon name="image" />
+          {aiEnabled ? "เลือกรูปให้ AI" : "เลือกรูปจากเครื่อง"}
+          <PhotoInput disabled={busy} onChange={pickPhoto} />
+        </label>
+      )}
       <button type="button" onClick={() => onPick({ kind: "exercise" })}>
         <Icon name="run" />
         ออกกำลังกาย
