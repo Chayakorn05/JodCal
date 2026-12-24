@@ -5,23 +5,25 @@ import { useApp } from "../App";
 import { BarcodeScanner } from "../BarcodeScanner";
 import { api, useData } from "../api";
 import { compressImage } from "../image";
-import { Icon, MealIcon, Notice, useAction } from "../ui";
+import { confirmAction, Icon, MealIcon, Notice, useAction } from "../ui";
 import { Builder } from "./Builder";
 import { Frequent } from "./Frequent";
 import { MyFoods } from "./MyFoods";
 import { QuickAdd } from "./QuickAdd";
-import { defaultMealType, nextSeq, type MealIntent } from "./shared";
+import { clearMealDraft, defaultMealType, loadMealDraft, nextSeq, type MealDraft, type MealIntent } from "./shared";
 
 export function MealTab({
   mealDate,
   mealIntent,
   onIntentHandled,
   onBuilderDirty,
+  onMealDate,
 }: {
   mealDate: string;
   mealIntent: MealIntent | null;
   onIntentHandled: () => void;
   onBuilderDirty: (dirty: boolean) => void;
+  onMealDate: (date: string) => void;
 }) {
   const { me, editing, setEditing } = useApp();
   const [mealType, setMealType] = useState<MealType>(editing?.mealType ?? defaultMealType());
@@ -32,6 +34,18 @@ export function MealTab({
   const [scan, setScan] = useState<{ id: number; photo: string } | null>(null);
   const [initialItem, setInitialItem] = useState<{ id: number; item: DraftIngredient; info?: string } | null>(null);
   const [freshId, setFreshId] = useState(0);
+  const [restored, setRestored] = useState<MealDraft | null>(null);
+  // มื้อค้างจากครั้งก่อน เสนอให้ทำต่อจนกว่าจะเริ่มกรอกมื้อใหม่ทับ
+  const [unfinished, setUnfinished] = useState<MealDraft | null>(() => loadMealDraft(me.id));
+  const [dirty, setDirty] = useState(false);
+  const reportDirty = useCallback(
+    (next: boolean) => {
+      setDirty(next);
+      onBuilderDirty(next);
+      if (!next) setUnfinished(loadMealDraft(me.id));
+    },
+    [onBuilderDirty, me.id],
+  );
   const [focusSearchKey, setFocusSearchKey] = useState(0);
   const [focusQuickKey, setFocusQuickKey] = useState(0);
   const [barcodeOpen, setBarcodeOpen] = useState(false);
@@ -69,8 +83,9 @@ export function MealTab({
     setInitialItem(null);
     setFocusSearchKey(0);
     setDetailed(false);
-    onBuilderDirty(false);
-  }, [setEditing, onBuilderDirty]);
+    setRestored(null);
+    reportDirty(false);
+  }, [setEditing, reportDirty]);
 
   const startScan = useCallback((photo: string) => {
     setTemplate(null);
@@ -90,6 +105,24 @@ export function MealTab({
     setDetailed(true);
   }, []);
 
+  const resume = (d: MealDraft) => {
+    setTemplate(null);
+    setScan(null);
+    setInitialItem(null);
+    setFocusSearchKey(0);
+    setMealType(d.mealType);
+    onMealDate(d.mealDate);
+    setRestored(d);
+    setFreshId((n) => n + 1);
+    setDetailed(true);
+    window.scrollTo({ top: 0 });
+  };
+  const discard = async () => {
+    if (!(await confirmAction("ทิ้งมื้อที่กรอกค้างไว้ใช่ไหม", { action: "ทิ้ง" }))) return;
+    clearMealDraft();
+    setUnfinished(null);
+  };
+
   // จัดการ intent ฝั่งอาหาร (กัน StrictMode รันซ้ำด้วย id)
   useEffect(() => {
     if (!mealIntent || handledMealIntentRef.current === mealIntent.id) return;
@@ -97,6 +130,7 @@ export function MealTab({
     const { intent } = mealIntent;
     onIntentHandled();
     if (intent.mealType) setMealType(intent.mealType);
+    setRestored(null);
 
     if (intent.kind === "photo") {
       startScan(intent.photo);
@@ -107,13 +141,13 @@ export function MealTab({
       setScan(null);
       setInitialItem(null);
       setDetailed(false);
-      onBuilderDirty(false);
+      reportDirty(false);
       setBarcodeOpen(true);
     } else if (intent.kind === "quick") {
       leaveBuilder();
       setFocusQuickKey((n) => n + 1);
     }
-  }, [mealIntent, onIntentHandled, startScan, openSearchBuilder, leaveBuilder, onBuilderDirty]);
+  }, [mealIntent, onIntentHandled, startScan, openSearchBuilder, leaveBuilder, reportDirty]);
 
   const quotaExhausted = me.aiEnabled && quota != null && quota.remaining === 0;
   const photoDisabled = photoAct.busy || quotaExhausted;
@@ -142,6 +176,25 @@ export function MealTab({
         ))}
       </div>
 
+      {unfinished && !dirty && !editing && (
+        <div className="card draft-card">
+          <div className="grow">
+            <strong>มีมื้อที่ยังกรอกไม่เสร็จ</strong>
+            <span className="muted">
+              {[unfinished.name || unfinished.items[0]?.name, unfinished.items.length > 0 && `${unfinished.items.length} รายการ`, unfinished.photo && "มีรูป"]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+          <button type="button" className="link" onClick={discard}>
+            ทิ้ง
+          </button>
+          <button type="button" className="primary small" onClick={() => resume(unfinished)}>
+            ทำต่อ
+          </button>
+        </div>
+      )}
+
       {detailed ? (
         <Builder
           key={`${editing?.id ?? "new"}:${template?.id ?? ""}:${scan?.id ?? ""}:${initialItem?.id ?? ""}:${freshId}`}
@@ -152,11 +205,12 @@ export function MealTab({
           initialPhoto={scan?.photo ?? null}
           initialItem={initialItem?.item ?? null}
           initialInfo={initialItem?.info}
+          restored={restored}
           focusSearchKey={focusSearchKey}
           myFoods={myFoods.data?.foods ?? []}
           quota={quota}
           onQuotaRemaining={onQuotaRemaining}
-          onDirtyChange={onBuilderDirty}
+          onDirtyChange={reportDirty}
           onClose={leaveBuilder}
         />
       ) : (

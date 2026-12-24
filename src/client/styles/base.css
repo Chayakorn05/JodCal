@@ -626,3 +626,28 @@ details summary {
     transition: none !important;
   }
 }
+
+/* แถบออฟไลน์ มื้อรอส่ง และเวอร์ชันใหม่ */
+.status-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.status-bar:not(:empty) {
+  padding-top: 12px;
+}
+.update-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.draft-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.draft-card .muted {
+  display: block;
+}

@@ -11,6 +11,7 @@ import {
   copyMealsSchema,
   imageIdSchema,
   imageUploadSchema,
+  createMealSchema,
   mealSchema,
   userFoodSchema,
   type CopyMealsResult,
@@ -273,9 +274,11 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config, images: imag
     }
   };
 
+  const lockMeals = (tx: Db, userId: string) => tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`meals:${userId}`}, 0))`);
+
   /** ล็อกระดับผู้ใช้ก่อนนับ เพื่อไม่ให้คำขอพร้อมกันเพิ่มเกินจำนวนที่กำหนด */
   const assertRoomForMeals = async (tx: Db, userId: string, date: string, adding: number) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`meals:${userId}`}, 0))`);
+    await lockMeals(tx, userId);
     const [{ n }] = await tx
       .select({ n: sql<number>`count(*)::int` })
       .from(meals)
@@ -392,10 +395,17 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config, images: imag
   });
 
   api.post("/meals", async (c) => {
-    const input = await parseBody(c, mealSchema);
+    const input = await parseBody(c, createMealSchema);
     const userId = c.get("user").id;
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     const { meal, rows, kcal } = await db.transaction(async (tx) => {
+      if (input.id) {
+        // หน้าเว็บส่งซ้ำเพราะไม่ได้รับคำตอบครั้งก่อน: คืนมื้อเดิม ไม่สร้างใหม่
+        await lockMeals(tx, userId);
+        const [existing] = await tx.select().from(meals).where(eq(meals.id, input.id)).limit(1);
+        if (existing && existing.userId !== userId) throw new HttpError(409, "meal-exists", "บันทึกมื้อนี้ไม่ได้ กรุณาลองใหม่");
+        if (existing) return { meal: existing, rows: null, kcal: existing.kcal };
+      }
       await assertRoomForMeals(tx, userId, input.date, 1);
       await checkMeal(tx, userId, input);
       const built = await buildIngredients(tx, id, input.ingredients);
@@ -415,8 +425,8 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config, images: imag
       await tx.insert(mealIngredients).values(built.rows);
       return { meal: m, rows: built.rows, kcal: built.kcal };
     });
-    await recordScanComparison(userId, input.scanId, input.name, kcal, rows);
-    return c.json((await loadMeals(db, [meal]))[0], 201);
+    if (rows) await recordScanComparison(userId, input.scanId, input.name, kcal, rows);
+    return c.json((await loadMeals(db, [meal]))[0], rows ? 201 : 200);
   });
 
   api.post("/meals/copy", async (c) => {
@@ -618,6 +628,9 @@ export function registerMealRoutes(api: Hono<AppEnv>, { db, config, images: imag
   });
 
   // ---------- ฐานข้อมูลอาหาร ----------
+
+  // ทั้งฐานข้อมูลอาหาร หน้าเว็บเก็บไว้ค้นหาตอนไม่มีเน็ต
+  api.get("/foods", async (c) => c.json({ foods: (await db.select().from(foods).orderBy(asc(foods.name))).map(foodDto) }));
 
   api.get("/foods/search", async (c) => {
     const q = (c.req.query("q") ?? "").trim().slice(0, 80);

@@ -3,7 +3,7 @@ import { localToday, relativeThaiDate } from "../../shared/dates";
 import { useApp, type AddIntent } from "../App";
 import { ExerciseForm } from "../log/ExerciseForm";
 import { MealTab } from "../log/MealTab";
-import { nextSeq, useDay, type MealIntent } from "../log/shared";
+import { clearMealDraft, nextSeq, useDay, type MealIntent } from "../log/shared";
 import { confirmAction, Icon } from "../ui";
 
 const hashLogTab = (): "meal" | "exercise" =>
@@ -63,7 +63,9 @@ export function Log() {
 
     if (builderDirtyRef.current) {
       void confirmAction("ทิ้งรายการที่ยังไม่บันทึกใช่ไหม", { action: "ทิ้ง" }).then((ok) => {
-        if (ok && mountedRef.current) apply();
+        if (!ok || !mountedRef.current) return;
+        if (!editingRef.current) clearMealDraft();
+        apply();
       });
     } else {
       apply();
@@ -121,6 +123,7 @@ export function Log() {
           mealIntent={mealIntent}
           onIntentHandled={clearMealIntent}
           onBuilderDirty={onBuilderDirty}
+          onMealDate={setMealDate}
         />
       ) : (
         <ExerciseForm />

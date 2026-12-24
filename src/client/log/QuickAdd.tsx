@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { MealType } from "../../shared/constants";
 import { mealSchema } from "../../shared/schemas";
-import { api, notifyChanged } from "../api";
+import { useApp } from "../App";
+import { createMeal } from "../outbox";
 import { Notice, Num, useAction } from "../ui";
-import { savedText } from "./shared";
+import { queuedText, savedText } from "./shared";
 
 /** บันทึกด่วน: รู้แค่ชื่อกับพลังงานก็บันทึกได้ สารอาหารอื่นเก็บเป็นไม่ทราบ */
 export function QuickAdd({ mealType, mealDate, focusKey }: { mealType: MealType; mealDate: string; focusKey: number }) {
+  const { me } = useApp();
   const [name, setName] = useState("");
   const [kcal, setKcal] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -41,9 +43,8 @@ export function QuickAdd({ mealType, mealDate, focusKey }: { mealType: MealType;
         ],
       });
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
-      await api("POST", "/meals", parsed.data);
-      notifyChanged();
-      setDone(savedText(name.trim(), kcal, mealDate));
+      const result = await createMeal(me.id, parsed.data);
+      setDone(result === "queued" ? queuedText(name.trim()) : savedText(name.trim(), kcal, mealDate));
       setName("");
       setKcal(null);
     });

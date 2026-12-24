@@ -93,6 +93,9 @@ export const mealSchema = z.object({
   scanId: z.string().max(64).nullable().optional(),
 });
 
+/** id มาจากหน้าเว็บ เพื่อให้ส่งซ้ำตอนเน็ตไม่ดีแล้วได้มื้อเดียว */
+export const createMealSchema = mealSchema.extend({ id: z.uuid().optional() });
+
 export const exerciseSchema = z.object({
   activity: z.enum(keys(EXERCISES)),
   minutes: z.number().int().min(1).max(1440),

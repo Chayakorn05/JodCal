@@ -24,6 +24,8 @@ export default defineConfig({
     timezoneId: "Asia/Bangkok",
     // แอปต้องเป็นพื้นสว่างเสมอ จึงทดสอบกับเครื่องที่ตั้งโหมดมืดทุกข้อ
     colorScheme: "dark",
+    // service worker ทำให้ page.route ดักคำขอไม่ได้ เปิดเฉพาะใน offline.spec.ts
+    serviceWorkers: "block",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },

@@ -15,6 +15,7 @@ import {
 } from "../../shared/schemas";
 import { api, ApiError, fmt, notifyChanged, UNAUTHORIZED, useData } from "../api";
 import { useApp } from "../App";
+import { pendingCount, refreshPending } from "../outbox";
 import {
   DENIED_PUSH_MESSAGE,
   disableDevicePush,
@@ -24,6 +25,7 @@ import {
   unsubscribePushBestEffort,
   type PushSupportState,
 } from "../push";
+import { clearLocalData } from "../storage";
 import { confirmAction, Field, Icon, Notice, Num, Sheet, useAction, type IconName } from "../ui";
 
 type AccountSheet = "profile" | "goal" | "reminders" | "password" | "delete" | null;
@@ -91,11 +93,15 @@ export function Account() {
 
   const logout = () =>
     run(async () => {
+      const unsent = pendingCount();
+      if (unsent > 0 && !(await confirmAction(`ยังมี ${unsent} มื้อที่ไม่ได้ส่ง ออกจากระบบแล้วจะหายไป`, { action: "ออกจากระบบ" }))) return;
       await unsubscribePushBestEffort();
       await api("POST", "/auth/logout").catch((e: unknown) => {
         // session หมดอายุไปแล้วก็ถือว่าออกแล้ว อย่างอื่นต้องบอกผู้ใช้ เพราะเครื่องนี้ยังล็อกอินอยู่จริง
         if (!(e instanceof ApiError && e.status === 401)) throw e;
       });
+      clearLocalData();
+      refreshPending();
       setMe(null);
     });
 
@@ -617,6 +623,8 @@ function DeleteAccountForm({ onCancel }: { onCancel: () => void }) {
       if (!confirmed) return;
       await api("POST", "/account/delete", parsed.data);
       await unsubscribePushBestEffort(false);
+      clearLocalData();
+      refreshPending();
       setMe(null);
     });
 

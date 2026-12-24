@@ -2,15 +2,18 @@ import { useState } from "react";
 import type { MealType } from "../../shared/constants";
 import { relativeThaiDate } from "../../shared/dates";
 import type { FrequentMeal, MealDto } from "../../shared/schemas";
-import { api, fmt, notifyChanged, useData } from "../api";
+import { useApp } from "../App";
+import { api, fmt, useData } from "../api";
+import { createMeal } from "../outbox";
 import { Icon, Notice, useAction } from "../ui";
-import { savedText, useDebounced } from "./shared";
+import { queuedText, savedText, useDebounced } from "./shared";
 
 const toInput = (m: MealDto) =>
   m.ingredients.map(({ nutrients: _n, serving: _s, packageG: _p, isLiquid: _l, ...rest }) => rest);
 
 /** กินบ่อยและประวัติ: กดครั้งเดียวเพื่อบันทึกมื้อเดิมซ้ำ */
 export function Frequent({ mealType, mealDate, onAdjust }: { mealType: MealType; mealDate: string; onAdjust: (m: MealDto) => void }) {
+  const { me } = useApp();
   const [query, setQuery] = useState("");
   const [done, setDone] = useState("");
   const q = useDebounced(query.trim());
@@ -25,9 +28,8 @@ export function Frequent({ mealType, mealDate, onAdjust }: { mealType: MealType;
   const relog = (m: MealDto) => {
     setDone("");
     run(async () => {
-      await api("POST", "/meals", { name: m.name, mealType, date: mealDate, imageId: null, ingredients: toInput(m) });
-      notifyChanged();
-      setDone(savedText(m.name, m.totals.kcal, mealDate));
+      const result = await createMeal(me.id, { name: m.name, mealType, date: mealDate, imageId: null, ingredients: toInput(m) });
+      setDone(result === "queued" ? queuedText(m.name) : savedText(m.name, m.totals.kcal, mealDate));
     });
   };
 
