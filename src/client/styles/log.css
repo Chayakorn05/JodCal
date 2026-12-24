@@ -433,8 +433,12 @@
   font-variant-numeric: tabular-nums;
 }
 /* เว้นขอบบนเมื่อเลื่อนไปที่ช่องค้นหา */
-.builder-card .field {
+.builder-card .field,
+.builder-review {
   scroll-margin-top: 16px;
+}
+.builder-review:empty {
+  display: none;
 }
 .builder-hint {
   font-size: 0.88rem;

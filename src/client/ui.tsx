@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { isUnlikelyBody } from "../shared/calc";
 import type { MealType } from "../shared/constants";
 import { addDays, relativeThaiDate, localToday } from "../shared/dates";
 import { errorText } from "./api";
@@ -193,16 +194,27 @@ interface ConfirmRequest {
   title: string;
   detail?: string;
   action: string;
+  cancel: string;
   resolve: (ok: boolean) => void;
 }
 
 let openConfirm: ((r: ConfirmRequest) => void) | null = null;
 
 /** ถามยืนยันก่อนทำสิ่งที่ย้อนกลับไม่ได้ เช่น ลบ คืนค่า true เมื่อกดยืนยัน */
-export function confirmAction(title: string, opts: { detail?: string; action?: string } = {}): Promise<boolean> {
+export function confirmAction(title: string, opts: { detail?: string; action?: string; cancel?: string } = {}): Promise<boolean> {
   return new Promise((resolve) => {
     if (!openConfirm) return resolve(window.confirm(title));
-    openConfirm({ title, detail: opts.detail, action: opts.action ?? "ลบ", resolve });
+    openConfirm({ title, detail: opts.detail, action: opts.action ?? "ลบ", cancel: opts.cancel ?? "ยกเลิก", resolve });
+  });
+}
+
+/** ถามก่อนใช้ส่วนสูงกับน้ำหนักที่ดูผิดปกติ คืนค่า true เมื่อค่าปกติหรือผู้ใช้ยืนยันว่าถูกแล้ว */
+export async function confirmBody(weightKg: number | null, heightCm: number | null): Promise<boolean> {
+  if (weightKg == null || heightCm == null || !isUnlikelyBody(weightKg, heightCm)) return true;
+  return confirmAction(`ส่วนสูง ${heightCm} ซม. น้ำหนัก ${weightKg} กก. ใช่ไหม`, {
+    detail: "ตัวเลขดูผิดปกติ อาจกรอกส่วนสูงกับน้ำหนักสลับช่องกัน",
+    action: "ใช่ ถูกแล้ว",
+    cancel: "กลับไปแก้",
   });
 }
 
@@ -235,7 +247,7 @@ export function ConfirmHost() {
           {req.detail && <p className="muted">{req.detail}</p>}
           <div className="actions">
             <button className="button" autoFocus onClick={() => close(false)}>
-              ยกเลิก
+              {req.cancel}
             </button>
             <button className="primary danger-fill" onClick={() => close(true)}>
               {req.action}

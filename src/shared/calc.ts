@@ -43,6 +43,12 @@ export function bmi(weightKg: number, heightCm: number): number {
   return round(weightKg / (m * m), 1);
 }
 
+/** ส่วนสูงกับน้ำหนักไม่น่าเป็นคนจริง มักเกิดจากกรอกสลับช่อง ใช้ถามยืนยันเท่านั้น ไม่ใช่ห้ามบันทึก */
+export function isUnlikelyBody(weightKg: number, heightCm: number): boolean {
+  const value = bmi(weightKg, heightCm);
+  return value < 10 || value > 70;
+}
+
 export interface BodyInput {
   sex: Sex;
   age: number;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { scaleNutrients, sumNutrients } from "../../shared/calc";
 import { LIMITS, type MealType } from "../../shared/constants";
 import { searchFoods, shortSource } from "../../shared/food-search";
+import { defaultMealName } from "../../shared/meal-name";
 import {
   mealSchema,
   userFoodSchema,
@@ -77,8 +78,10 @@ export function Builder({
   const [query, setQuery] = useState("");
   const [foods, setFoods] = useState<FoodDto[]>([]);
   const [info, setInfo] = useState(initialInfo ?? "");
+  const [aiInfo, setAiInfo] = useState("");
   const [barcodeOpen, setBarcodeOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const reviewRef = useRef<HTMLDivElement>(null);
   const { busy, error, setError, run } = useAction();
   const q = useDebounced(query.trim());
 
@@ -115,6 +118,20 @@ export function Builder({
       live = false;
     };
   }, [q]);
+
+  // ชื่อที่ยังตรงกับชื่ออัตโนมัติแปลว่าผู้ใช้ไม่ได้ตั้งเอง ให้เปลี่ยนตามส่วนประกอบที่เพิ่มหรือลบ
+  const autoName = defaultMealName(items);
+  const lastAutoName = useRef(autoName);
+  useEffect(() => {
+    const previous = lastAutoName.current;
+    lastAutoName.current = autoName;
+    if (previous !== "" && previous !== autoName) setName((n) => (n === previous ? autoName : n));
+  }, [autoName]);
+
+  // AI วิเคราะห์เสร็จ: พาไปที่รายการอาหาร ไม่งั้นเห็นแค่ยอดรวมแล้วเผลอบันทึกโดยไม่ได้ตรวจ
+  useEffect(() => {
+    if (aiInfo) reviewRef.current?.scrollIntoView({ block: "start" });
+  }, [aiInfo]);
 
   // เริ่มพิมพ์แล้วเลื่อนช่องค้นหาขึ้นบน ไม่งั้นแถบบันทึก (และแป้นพิมพ์บนมือถือ) บังผลการค้นหา
   const searching = q !== "";
@@ -171,6 +188,7 @@ export function Builder({
 
   const doAnalyze = async (img: string, dishName?: string) => {
     setInfo("");
+    setAiInfo("");
     setAnalyzing(true);
     try {
       const r = await api<AnalyzeResult>("POST", "/ai/analyze", { imageBase64: img, dishName });
@@ -178,7 +196,7 @@ export function Builder({
       setScanId(r.scanId);
       setName(r.dishName);
       setItems(r.ingredients.map((i) => draft(i)));
-      setInfo(`AI ประมาณให้แล้ว กรุณาตรวจปริมาณก่อนบันทึก (โควตาวันนี้เหลือ ${r.quotaRemaining} ครั้ง)`);
+      setAiInfo(`AI เจอ ${r.ingredients.length} อย่าง กรุณาตรวจชื่อและปริมาณก่อนบันทึก`);
     } finally {
       setAnalyzing(false);
     }
@@ -228,7 +246,7 @@ export function Builder({
     return run(async () => {
       if (!ready) throw new Error("กรอกปริมาณและพลังงานของทุกส่วนประกอบก่อนบันทึก");
       const ingredients = items.map(({ key: _k, serving: _s, byServing: _b, packageG: _p, isLiquid: _l, sourceNote: _n, ...rest }) => rest);
-      const parsed = mealSchema.safeParse({ name: name.trim() || items[0].name, mealType, date: mealDate, imageId, ingredients, scanId });
+      const parsed = mealSchema.safeParse({ name: name.trim() || autoName, mealType, date: mealDate, imageId, ingredients, scanId });
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       if (editing) {
         const body = { ...parsed.data };
@@ -291,15 +309,18 @@ export function Builder({
             ) : (
               <p className="hint">โควตา AI วันนี้เหลือ {quota.remaining} จาก {quota.limit} ครั้ง</p>
             ))}
-          {me.aiEnabled && analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลา 10–20 วินาที</Notice>}
           {me.aiEnabled && photo && !analyzing && items.length > 0 && (
             <p className="hint">ถ้า AI เดาชื่อเมนูผิด แก้ชื่อด้านล่างแล้วกดวิเคราะห์อีกครั้งได้</p>
           )}
           {photo && !analyzing && error && <p className="hint">กรอกส่วนประกอบเองด้านล่างได้ รูปยังอยู่และจะถูกบันทึกไปกับมื้อ</p>}
         </div>
 
+        <div ref={reviewRef} className="builder-review">
+          <Notice kind="info">{items.length > 0 && aiInfo}</Notice>
+        </div>
+
         <Field label="ชื่อมื้อ">
-          <input value={name} maxLength={80} placeholder="เช่น ข้าวมันไก่ (เว้นว่างได้)" onChange={(e) => setName(e.target.value)} />
+          <input value={name} maxLength={80} placeholder={autoName || "เช่น ข้าวมันไก่ (เว้นว่างได้)"} onChange={(e) => setName(e.target.value)} />
         </Field>
 
         {items.length > 0 && (
@@ -413,8 +434,9 @@ export function Builder({
 
       <div className="builder-bar">
         <Notice>{error}</Notice>
+        {analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลา 10–20 วินาที</Notice>}
         {items.length === 0 ? (
-          !error && <span className="muted builder-hint">เพิ่มอาหารอย่างน้อย 1 อย่างเพื่อบันทึกมื้อนี้</span>
+          !error && !analyzing && <span className="muted builder-hint">เพิ่มอาหารอย่างน้อย 1 อย่างเพื่อบันทึกมื้อนี้</span>
         ) : (
           <div className="builder-totals">
             <div className="builder-kcal">

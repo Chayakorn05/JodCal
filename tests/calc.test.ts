@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { bmi, exerciseKcal, scaleNutrients, suggestGoal, sumNutrients } from "../src/shared/calc";
+import { bmi, exerciseKcal, isUnlikelyBody, scaleNutrients, suggestGoal, sumNutrients } from "../src/shared/calc";
 import { addDays, dateInZone, isValidDate } from "../src/shared/dates";
+import { defaultMealName } from "../src/shared/meal-name";
 
 const body = { sex: "male", age: 30, weightKg: 70, heightCm: 175 } as const;
 
 describe("สูตรคำนวณ", () => {
   it("BMI ปัดทศนิยม 1 ตำแหน่ง", () => {
     expect(bmi(70, 175)).toBe(22.9);
+  });
+
+  it("จับส่วนสูงกับน้ำหนักที่กรอกสลับช่อง แต่ไม่ทักคนรูปร่างต่างกันตามปกติ", () => {
+    for (const [weight, height] of [[155, 68], [170, 50], [150, 120]]) expect(isUnlikelyBody(weight, height)).toBe(true);
+    for (const [weight, height] of [[68, 155], [38, 165], [180, 170], [10, 78], [20, 115]]) expect(isUnlikelyBody(weight, height)).toBe(false);
   });
 
   it("เป้าหมายพลังงานตาม Mifflin-St Jeor และสัดส่วนสารอาหาร", () => {
@@ -54,5 +60,22 @@ describe("วันที่", () => {
   it("วันตามเขตเวลาไทยเปลี่ยนตอนเที่ยงคืนไทย ไม่ใช่ 07:00", () => {
     expect(dateInZone("Asia/Bangkok", new Date("2026-11-14T16:59:00Z"))).toBe("2026-11-14");
     expect(dateInZone("Asia/Bangkok", new Date("2026-11-14T17:00:00Z"))).toBe("2026-11-15");
+  });
+});
+
+describe("ชื่อมื้ออัตโนมัติ", () => {
+  const nameOf = (...names: string[]) => defaultMealName(names.map((name) => ({ name })));
+
+  it("บอกครบว่ามีอะไรบ้าง และย่อเมื่อมีหลายอย่าง", () => {
+    expect(nameOf()).toBe("");
+    expect(nameOf("กาแฟเย็น")).toBe("กาแฟเย็น");
+    expect(nameOf("กาแฟเย็น", "น้ำพริก", "กล้วย")).toBe("กาแฟเย็น + น้ำพริก + กล้วย");
+    expect(nameOf("ก", "ข", "ค", "ง", "จ")).toBe("ก + ข + ค และอีก 2 อย่าง");
+    expect(nameOf("ข้าวสวย", " ข้าวสวย ", "")).toBe("ข้าวสวย");
+  });
+
+  it("ไม่ยาวเกิน 80 ตัวอักษร", () => {
+    expect(nameOf("ก".repeat(50), "ข".repeat(50))).toBe(`${"ก".repeat(50)} และอีก 1 อย่าง`);
+    expect(nameOf("ก".repeat(80), "ข")).toBe("ก".repeat(80));
   });
 });
