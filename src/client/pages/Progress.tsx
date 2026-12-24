@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { bmi } from "../../shared/calc";
-import { formatThaiDate, localToday } from "../../shared/dates";
-import { weightLogSchema, type Me, type WeeklyDay, type WeightLogDto } from "../../shared/schemas";
+import { addDays, formatThaiDate, localToday } from "../../shared/dates";
+import { weightLogSchema, type Me, type RangeSummary, type WeightLogDto } from "../../shared/schemas";
+import { ON_TARGET_RATIO, RANGES, rangeStats, weeklyWeightChange, weightTrend, type RangeDays } from "../../shared/stats";
 import { api, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
-import { LineChart, WeekBars } from "../Charts";
+import { EnergyBars, LineChart } from "../Charts";
 import { confirmAction, Field, Icon, Notice, Num, Sheet, useAction } from "../ui";
 
 export function Progress() {
@@ -17,7 +18,6 @@ export function Progress() {
   const { busy, error, setError, run } = useAction();
   const removeAction = useAction();
   const logs = useData(() => api<{ logs: WeightLogDto[] }>("GET", "/weight-logs"), []);
-  const week = useData(() => api<{ days: WeeklyDay[] }>("GET", `/summary/weekly?date=${date}`), [date]);
 
   const openLog = () => {
     setWeightKg(me.weightKg);
@@ -45,17 +45,11 @@ export function Progress() {
   };
 
   const list = logs.data?.logs ?? [];
-  const days = week.data?.days ?? [];
-  const logged = days.filter((d) => d.kcal > 0);
+  // แนวโน้มมีประโยชน์เมื่อชั่งหลายครั้งพอ น้อยกว่านี้เส้นตรงระหว่างจุดอ่านง่ายกว่า
+  const trend = list.length >= 7 ? weightTrend(list) : null;
+  const weeklyChange = weeklyWeightChange(list);
   const targetWeight = me.goal?.settings.targetWeightKg ?? null;
   const targetBmi = targetWeight != null && me.heightCm != null ? bmi(targetWeight, me.heightCm) : null;
-  const avgOf = (pick: (d: WeeklyDay) => number) => (logged.length ? logged.reduce((s, d) => s + pick(d), 0) / logged.length : 0);
-  const avgKcal = avgOf((d) => d.kcal);
-  const avgCarb = avgOf((d) => d.carbG);
-  const avgProtein = avgOf((d) => d.proteinG);
-  const avgFat = avgOf((d) => d.fatG);
-  const totalBurned = days.reduce((s, d) => s + d.burnedKcal, 0);
-  const exerciseDays = days.filter((d) => d.burnedKcal > 0).length;
 
   return (
     <>
@@ -99,7 +93,15 @@ export function Progress() {
               unit="กก."
               data={list.map((l) => ({ date: l.date, value: l.weightKg }))}
               target={targetWeight}
+              trend={trend}
             />
+            {weeklyChange != null && (
+              <p className="hint">
+                {Math.abs(weeklyChange) < 0.05
+                  ? "4 สัปดาห์ล่าสุดน้ำหนักค่อนข้างคงที่"
+                  : `4 สัปดาห์ล่าสุด${weeklyChange < 0 ? "ลดลง" : "เพิ่มขึ้น"}ราว ${fmt(Math.abs(weeklyChange), 1)} กก. ต่อสัปดาห์`}
+              </p>
+            )}
             {targetWeight != null && me.weightKg != null && (
               <p className="hint">
                 เป้าหมาย {targetWeight} กก.
@@ -154,52 +156,7 @@ export function Progress() {
         )}
       </section>
 
-      <section className="card">
-        <div className="row-between week-head">
-          <h2>สรุป 7 วัน</h2>
-          <span className="muted">ถึงวันที่ {formatThaiDate(date)}</span>
-        </div>
-        {days.length > 0 && (
-          <>
-            <WeekBars days={days} goal={me.goal?.kcal ?? null} />
-            <div className="week-avg">
-              <div className="week-avg-main">
-                <span className="week-avg-label">เฉลี่ยวันที่มีบันทึก</span>
-                <strong className="week-avg-num">
-                  {fmt(avgKcal)} <span>kcal</span>
-                </strong>
-              </div>
-              <span className="pill">{logged.length} จาก 7 วัน</span>
-            </div>
-            <div className="summary-grid">
-              {[
-                { label: "คาร์บเฉลี่ย", val: avgCarb, goal: me.goal?.carbG, tone: "carb" },
-                { label: "โปรตีนเฉลี่ย", val: avgProtein, goal: me.goal?.proteinG, tone: "protein" },
-                { label: "ไขมันเฉลี่ย", val: avgFat, goal: me.goal?.fatG, tone: "fat" },
-              ].map((s) => (
-                <div key={s.label} className="summary-stat">
-                  <span className="stat-head">
-                    <span className={`stat-dot ${s.tone}`} aria-hidden="true" />
-                    {s.label}
-                  </span>
-                  <strong>{fmt(s.val)} g/วัน</strong>
-                  {s.goal != null && <span className="hint">เป้า {fmt(s.goal)} g</span>}
-                </div>
-              ))}
-              <div className="summary-stat">
-                <span className="stat-head">
-                  <span className="stat-flame" aria-hidden="true">
-                    <Icon name="flame" size={16} />
-                  </span>
-                  เผาผลาญ 7 วัน
-                </span>
-                <strong>{fmt(totalBurned)} kcal</strong>
-                <span className="hint">{exerciseDays > 0 ? `${exerciseDays} วัน` : "ยังไม่มีบันทึก"}</span>
-              </div>
-            </div>
-          </>
-        )}
-      </section>
+      <EnergySummary end={date} />
 
       <Sheet open={logOpen} title="บันทึกน้ำหนัก" onClose={() => setLogOpen(false)}>
         {me.heightCm == null ? (
@@ -227,5 +184,107 @@ export function Progress() {
         )}
       </Sheet>
     </>
+  );
+}
+
+/** สรุปพลังงานและสารอาหาร 7, 30 หรือ 90 วัน เลื่อนดูช่วงก่อนได้ และเทียบกับช่วงก่อนหน้า */
+function EnergySummary({ end: lastDay }: { end: string }) {
+  const { me } = useApp();
+  const [range, setRange] = useState<RangeDays>(7);
+  const [end, setEnd] = useState(lastDay);
+  useEffect(() => setEnd(lastDay), [lastDay]);
+  const { data, error } = useData(() => api<RangeSummary>("GET", `/summary/range?date=${end}&days=${range}`), [end, range]);
+
+  const goal = me.goal?.kcal ?? null;
+  const days = data?.days ?? [];
+  const now = rangeStats(days, goal);
+  const before = rangeStats(data?.previous ?? [], goal);
+  // บันทึกด่วนมีแค่พลังงาน ถ้าทั้งช่วงไม่มีสารอาหารเลย อย่าแสดงเป็น 0 g
+  const noMacros = now.loggedDays > 0 && now.carbG + now.proteinG + now.fatG === 0;
+  const diff = Math.round(now.kcal - before.kcal);
+  const move = (step: 1 | -1) => setEnd((e) => (step > 0 && addDays(e, range) > lastDay ? lastDay : addDays(e, step * range)));
+
+  return (
+    <section className="card">
+      <h2>พลังงานและสารอาหาร</h2>
+      <div className="segmented progress-tabs" role="tablist" aria-label="ช่วงเวลา">
+        {RANGES.map((r) => (
+          <button key={r} type="button" role="tab" aria-selected={range === r} onClick={() => (setRange(r), setEnd(lastDay))}>
+            {r} วัน
+          </button>
+        ))}
+      </div>
+      <div className="range-nav">
+        <button type="button" className="icon" aria-label="ช่วงก่อนหน้า" onClick={() => move(-1)}>
+          <Icon name="chevronLeft" size={20} />
+        </button>
+        <span aria-live="polite">
+          {formatThaiDate(addDays(end, 1 - range))} – {formatThaiDate(end)}
+        </span>
+        <button type="button" className="icon" aria-label="ช่วงถัดไป" disabled={end >= lastDay} onClick={() => move(1)}>
+          <Icon name="chevronRight" size={20} />
+        </button>
+      </div>
+      <Notice>{error}</Notice>
+      {days.length > 0 && now.loggedDays === 0 && now.exerciseDays === 0 && <p className="muted">ช่วงนี้ยังไม่มีบันทึก</p>}
+      {(now.loggedDays > 0 || now.exerciseDays > 0) && (
+        <>
+          <EnergyBars days={days} goal={goal} />
+          <div className="week-avg">
+            <div className="week-avg-main">
+              <span className="week-avg-label">เฉลี่ยวันที่มีบันทึก</span>
+              <strong className="week-avg-num">
+                {fmt(now.kcal)} <span>kcal</span>
+              </strong>
+              <span className="week-avg-label">
+                {now.loggedDays === 0 || before.loggedDays === 0
+                  ? "ไม่มีข้อมูลช่วงก่อนให้เทียบ"
+                  : diff === 0
+                    ? "เท่ากับช่วงก่อน"
+                    : `${diff > 0 ? "มากกว่า" : "น้อยกว่า"}ช่วงก่อน ${fmt(Math.abs(diff))} kcal`}
+              </span>
+            </div>
+            <span className="pill">
+              {now.loggedDays} จาก {days.length} วัน
+            </span>
+          </div>
+          <div className="summary-grid">
+            {[
+              { label: "คาร์บเฉลี่ย", val: now.carbG, goal: me.goal?.carbG, tone: "carb" },
+              { label: "โปรตีนเฉลี่ย", val: now.proteinG, goal: me.goal?.proteinG, tone: "protein" },
+              { label: "ไขมันเฉลี่ย", val: now.fatG, goal: me.goal?.fatG, tone: "fat" },
+            ].map((s) => (
+              <div key={s.label} className="summary-stat">
+                <span className="stat-head">
+                  <span className={`stat-dot ${s.tone}`} aria-hidden="true" />
+                  {s.label}
+                </span>
+                <strong>{noMacros ? "ไม่มีข้อมูล" : `${fmt(s.val)} g/วัน`}</strong>
+                {s.goal != null && <span className="hint">เป้า {fmt(s.goal)} g</span>}
+              </div>
+            ))}
+            <div className="summary-stat">
+              <span className="stat-head">
+                <span className="stat-flame" aria-hidden="true">
+                  <Icon name="flame" size={16} />
+                </span>
+                เผาผลาญรวม
+              </span>
+              <strong>{fmt(now.burnedKcal)} kcal</strong>
+              <span className="hint">{now.exerciseDays > 0 ? `${now.exerciseDays} วัน` : "ยังไม่มีบันทึก"}</span>
+            </div>
+            {now.onTargetDays != null && (
+              <div className="summary-stat wide">
+                <span className="stat-head">วันที่พลังงานใกล้เป้า</span>
+                <strong>
+                  {now.onTargetDays} จาก {now.loggedDays} วันที่บันทึก
+                </strong>
+                <span className="hint">ต่างจากเป้าปัจจุบัน {fmt(goal!)} kcal ไม่เกิน {ON_TARGET_RATIO * 100}%</span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
   );
 }
