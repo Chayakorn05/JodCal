@@ -71,7 +71,7 @@ npm run test:e2e
 
 ## Current limitations
 
-- AI results are estimates. Some food values are also estimates, including 16 Thai dishes and drinks.
+- AI results are estimates. So are 15 dishes in the food database and the sugar values of many others.
 - Editing, deleting, and logging weight or exercise need internet.
 - There is no "forgot password" email. An admin must reset the password.
 - The camera and reminders were tested on an Android emulator, but not fully on real phones.
