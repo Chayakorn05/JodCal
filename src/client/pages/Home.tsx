@@ -9,6 +9,7 @@ import type {
   MealDto,
   WeeklyDay,
 } from "../../shared/schemas";
+import { hasUnknownSugar, sugarLimitG, topSugarSources } from "../../shared/sugar";
 import { api, errorText, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
 import { confirmAction, Field, Icon, MealIcon, Notice, Num, Sheet, useAction } from "../ui";
@@ -470,15 +471,35 @@ function SummaryCard({ data }: { data: DailySummary }) {
         <MacroCol kind="fat" label="ไขมัน" value={data.totals.fatG} goal={data.goal?.fatG ?? null} />
       </div>
 
-      <p className="sugar-line">
-        <span className="sugar-dot" aria-hidden="true" />
-        น้ำตาล {fmt(data.totals.sugarG)} g
-      </p>
+      <SugarLine data={data} />
 
       {data.totals.partial && (
         <p className="hint">บางมื้อบันทึกไว้แค่พลังงาน ตัวเลขคาร์บ น้ำตาล โปรตีน และไขมันจึงนับเฉพาะมื้อที่มีข้อมูล</p>
       )}
     </section>
+  );
+}
+
+/** น้ำตาลวันนี้เทียบเกณฑ์ และมาจากอะไร */
+function SugarLine({ data }: { data: DailySummary }) {
+  const limit = sugarLimitG(data.goal?.kcal ?? null);
+  const total = Math.round(data.totals.sugarG);
+  const over = total > limit;
+  const sources = topSugarSources(data.meals);
+
+  return (
+    <div className="sugar-block">
+      <p className="sugar-line">
+        <span className="sugar-dot" aria-hidden="true" />
+        <span>
+          น้ำตาล <strong>{fmt(total)} g</strong> · แนะนำไม่เกิน {fmt(limit)} g
+        </span>
+        {over && <span className="macro-over">เกิน {fmt(total - limit)} g</span>}
+      </p>
+      {sources.length > 0 && <p className="hint">มาจาก {sources.map((s) => `${s.name} ${fmt(s.grams)} g`).join(" · ")}</p>}
+      {over && <p className="hint">ยอดนี้รวมน้ำตาลในผลไม้และนมด้วย ส่วนเกณฑ์ของ WHO นับน้ำตาลที่เติม น้ำผึ้ง และน้ำผลไม้</p>}
+      {!data.totals.partial && hasUnknownSugar(data.meals) && <p className="hint">บางรายการไม่มีข้อมูลน้ำตาล ยอดจริงอาจมากกว่านี้</p>}
+    </div>
   );
 }
 

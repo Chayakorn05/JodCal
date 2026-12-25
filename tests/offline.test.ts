@@ -61,7 +61,7 @@ it("รหัสของคนอื่นใช้ไม่ได้ ไม่
 
 it("รายชื่ออาหารทั้งหมดสำหรับค้นหาตอนไม่มีเน็ต ต้องล็อกอินก่อน", async () => {
   const call = await user("a@example.com");
-  expect((await call("GET", "/foods")).json.foods.length).toBe(227);
+  expect((await call("GET", "/foods")).json.foods.length).toBe(287);
   await call("POST", "/auth/logout");
   expect((await call("GET", "/foods")).status).toBe(401);
 });

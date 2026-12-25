@@ -286,6 +286,19 @@
 .macro-col.fat .macro-fill {
   background: var(--fat);
 }
+.sugar-block {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+}
+.sugar-line strong {
+  color: var(--text);
+  font-weight: 650;
+}
+.sugar-line .macro-over {
+  margin-left: auto;
+  white-space: nowrap;
+}
 .sugar-line {
   width: 100%;
   display: flex;

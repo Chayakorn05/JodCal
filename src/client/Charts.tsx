@@ -150,35 +150,43 @@ export function LineChart({
 /** "24 ธ.ค." ไม่มีวันในสัปดาห์และปี */
 const shortDate = (d: string) => formatThaiDate(d).split(" ").slice(1, 3).join(" ");
 
-/** กราฟแท่งพลังงานที่กินต่อวัน เส้นประคือเป้าหมาย ช่วง 90 วันรวมเป็นค่าเฉลี่ยรายสัปดาห์ */
-export function EnergyBars({ days, goal }: { days: WeeklyDay[]; goal: number | null }) {
+const BAR_METRICS = {
+  kcal: { name: "พลังงานที่กิน", unit: "kcal", tick: 100 },
+  proteinG: { name: "โปรตีนที่กิน", unit: "g", tick: 10 },
+} as const;
+export type BarMetric = keyof typeof BAR_METRICS;
+
+/** กราฟแท่งพลังงานหรือโปรตีนที่กินต่อวัน เส้นประคือเป้าหมาย ช่วง 90 วันรวมเป็นค่าเฉลี่ยรายสัปดาห์ */
+export function DayBars({ days, goal, metric }: { days: WeeklyDay[]; goal: number | null; metric: BarMetric }) {
   const [hover, setHover] = useState<number | null>(null);
+  const { name, unit, tick } = BAR_METRICS[metric];
   const weekly = days.length > 31;
   const bars = weekly
-    ? weeklyAverages(days).map((w) => ({ key: w.from, title: `${shortDate(w.from)} – ${shortDate(w.to)}`, axis: shortDate(w.from), kcal: w.kcal }))
+    ? weeklyAverages(days).map((w) => ({ key: w.from, title: `${shortDate(w.from)} – ${shortDate(w.to)}`, axis: shortDate(w.from), logged: w.kcal > 0, value: w[metric] }))
     : days.map((d) => ({
         key: d.date,
         title: formatThaiDate(d.date),
         axis: days.length <= 7 ? formatThaiDate(d.date).split(" ")[0] : shortDate(d.date),
-        kcal: d.kcal,
+        logged: d.kcal > 0,
+        value: d[metric],
       }));
   // ป้ายวันที่ห่างพอไม่ให้ชนกันบนจอ 360px โดยนับถอยจากแท่งสุดท้าย
   const every = days.length <= 7 ? 1 : weekly ? 4 : 7;
   const innerH = H - PAD.t - PAD.b;
-  const max = Math.max(...bars.map((b) => b.kcal), goal ?? 0, 1) * 1.12;
+  const max = Math.max(...bars.map((b) => b.value), goal ?? 0, 1) * 1.12;
   const y = (v: number) => PAD.t + (1 - v / max) * innerH;
   const slot = innerW / bars.length;
   const bw = Math.min(28, slot - (slot < 14 ? 2 : 8));
   const base = H - PAD.b;
   const active = hover != null ? bars[hover] : null;
-  const title = weekly ? "พลังงานที่กินเฉลี่ยต่อวัน รายสัปดาห์ (kcal)" : "พลังงานที่กินต่อวัน (kcal)";
+  const title = weekly ? `${name}เฉลี่ยต่อวัน รายสัปดาห์ (${unit})` : `${name}ต่อวัน (${unit})`;
 
   return (
     <figure className="chart">
       <figcaption>{title}</figcaption>
       <div className="chart-box">
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`กราฟแท่ง${title} ย้อนหลัง ${days.length} วัน`} onPointerLeave={() => setHover(null)}>
-          {[0, Math.round(max / 2 / 100) * 100 || max / 2].map((t) => (
+          {[0, Math.round(max / 2 / tick) * tick || max / 2].map((t) => (
             <g key={t}>
               <line className="grid" x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} />
               <text className="axis" x={PAD.l - 6} y={y(t) + 4} textAnchor="end">
@@ -188,16 +196,17 @@ export function EnergyBars({ days, goal }: { days: WeeklyDay[]; goal: number | n
           ))}
           {bars.map((b, i) => {
             const cx = PAD.l + slot * i + slot / 2;
-            const top = y(b.kcal);
+            const top = y(b.value);
             const r = Math.min(6, bw / 2, (base - top) / 2);
-            const over = goal != null && b.kcal > goal;
+            // กินโปรตีนเกินเป้าไม่ใช่เรื่องที่ต้องเตือน
+            const over = metric === "kcal" && goal != null && b.value > goal;
             const last = i === bars.length - 1;
             return (
               <g key={b.key} onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)}>
                 <rect x={PAD.l + slot * i} y={PAD.t} width={slot} height={innerH + PAD.b} fill="transparent" />
-                {b.kcal > 0 && (
+                {b.value > 0 && (
                   <path
-                    className={`bar${over ? " over" : ""}${hover === i ? " active" : ""}`}
+                    className={`bar ${metric}${over ? " over" : ""}${hover === i ? " active" : ""}`}
                     d={`M${cx - bw / 2},${base} V${top + r} q0,${-r} ${r},${-r} h${bw - 2 * r} q${r},0 ${r},${r} V${base} Z`}
                   />
                 )}
@@ -222,7 +231,7 @@ export function EnergyBars({ days, goal }: { days: WeeklyDay[]; goal: number | n
           <Tooltip
             xPct={((PAD.l + slot * hover + slot / 2) / W) * 100}
             title={active.title}
-            value={active.kcal > 0 ? `${weekly ? "เฉลี่ย " : ""}${n(active.kcal, 0)} kcal` : "ไม่มีบันทึก"}
+            value={active.value > 0 ? `${weekly ? "เฉลี่ย " : ""}${n(active.value, 0)} ${unit}` : active.logged ? "ไม่มีข้อมูล" : "ไม่มีบันทึก"}
           />
         )}
       </div>

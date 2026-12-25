@@ -82,6 +82,18 @@ export function macrosFromKcal(kcal: number, mode: GoalMode): GoalTargets {
   };
 }
 
+export type MacroTargets = Omit<GoalTargets, "kcal">;
+
+export const macroKcal = ({ carbG, proteinG, fatG }: MacroTargets): number =>
+  carbG * KCAL_PER_GRAM.carb + proteinG * KCAL_PER_GRAM.protein + fatG * KCAL_PER_GRAM.fat;
+
+/** เป้าสารอาหารที่กรอกเองต้องรวมได้ใกล้เป้าพลังงาน ไม่งั้นทำตามพร้อมกันไม่ได้ เผื่อ 5% สำหรับการปัดเลข */
+export const macrosFitKcal = (kcal: number, macros: MacroTargets): boolean => Math.abs(macroKcal(macros) - kcal) <= kcal * 0.05;
+
+/** คาร์บที่เหลือเมื่อกำหนดโปรตีนและไขมันแล้ว */
+export const carbToFit = (kcal: number, proteinG: number, fatG: number): number =>
+  Math.max(0, round((kcal - proteinG * KCAL_PER_GRAM.protein - fatG * KCAL_PER_GRAM.fat) / KCAL_PER_GRAM.carb));
+
 export type GoalBlockReason = "under-18" | "bmi-too-low" | "target-bmi-too-low";
 
 export const GOAL_BLOCK_MESSAGES: Record<GoalBlockReason, string> = {

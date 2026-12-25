@@ -5,7 +5,7 @@ import { weightLogSchema, type Me, type RangeSummary, type WeightLogDto } from "
 import { ON_TARGET_RATIO, RANGES, rangeStats, weeklyWeightChange, weightTrend, type RangeDays } from "../../shared/stats";
 import { api, fmt, notifyChanged, useData } from "../api";
 import { useApp } from "../App";
-import { EnergyBars, LineChart } from "../Charts";
+import { DayBars, LineChart, type BarMetric } from "../Charts";
 import { confirmAction, confirmBody, Field, Icon, Notice, Num, Sheet, useAction } from "../ui";
 
 export function Progress() {
@@ -192,6 +192,7 @@ export function Progress() {
 function EnergySummary({ end: lastDay }: { end: string }) {
   const { me } = useApp();
   const [range, setRange] = useState<RangeDays>(7);
+  const [bars, setBars] = useState<BarMetric>("kcal");
   const [end, setEnd] = useState(lastDay);
   useEffect(() => setEnd(lastDay), [lastDay]);
   const { data, error } = useData(() => api<RangeSummary>("GET", `/summary/range?date=${end}&days=${range}`), [end, range]);
@@ -230,7 +231,19 @@ function EnergySummary({ end: lastDay }: { end: string }) {
       {days.length > 0 && now.loggedDays === 0 && now.exerciseDays === 0 && <p className="muted">ช่วงนี้ยังไม่มีบันทึก</p>}
       {(now.loggedDays > 0 || now.exerciseDays > 0) && (
         <>
-          <EnergyBars days={days} goal={goal} />
+          <div className="segmented progress-tabs" role="tablist" aria-label="ข้อมูลในกราฟ">
+            <button type="button" role="tab" aria-selected={bars === "kcal"} onClick={() => setBars("kcal")}>
+              พลังงาน
+            </button>
+            <button type="button" role="tab" aria-selected={bars === "proteinG"} onClick={() => setBars("proteinG")}>
+              โปรตีน
+            </button>
+          </div>
+          {bars === "proteinG" && noMacros ? (
+            <p className="muted">ช่วงนี้บันทึกไว้แค่พลังงาน จึงไม่มีข้อมูลโปรตีน</p>
+          ) : (
+            <DayBars days={days} goal={bars === "kcal" ? goal : (me.goal?.proteinG ?? null)} metric={bars} />
+          )}
           <div className="week-avg">
             <div className="week-avg-main">
               <span className="week-avg-label">เฉลี่ยวันที่มีบันทึก</span>

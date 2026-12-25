@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { GOAL_BLOCK_MESSAGES, suggestGoal, type Sex } from "../../shared/calc";
+import { carbToFit, GOAL_BLOCK_MESSAGES, macroKcal, macrosFitKcal, macrosFromKcal, suggestGoal, type Sex } from "../../shared/calc";
 import { ACTIVITY_LEVELS, GOAL_MODES, REMINDER_MEALS, type ActivityLevel, type GoalMode } from "../../shared/constants";
 import {
   changePasswordSchema,
@@ -294,8 +294,16 @@ function GoalForm() {
   const [targetWeightKg, setTarget] = useState<number | null>(s?.targetWeightKg ?? null);
   const [source, setSource] = useState<"suggested" | "custom">(s?.source ?? "suggested");
   const [customKcal, setCustomKcal] = useState<number | null>(me.goal?.kcal ?? null);
+  const [ownMacros, setOwnMacros] = useState(s?.customMacros ?? false);
+  const [carbG, setCarbG] = useState<number | null>(me.goal?.carbG ?? null);
+  const [proteinG, setProteinG] = useState<number | null>(me.goal?.proteinG ?? null);
+  const [fatG, setFatG] = useState<number | null>(me.goal?.fatG ?? null);
+  const macros = carbG != null && proteinG != null && fatG != null ? { carbG, proteinG, fatG } : null;
+  const macrosFit = customKcal != null && macros != null && macrosFitKcal(customKcal, macros);
   const [saved, setSaved] = useState(false);
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
+  // แก้ตัวเลขแล้ว ข้อความผิดพลาดของการบันทึกครั้งก่อนไม่ตรงกับที่กรอกอยู่อีก
+  useEffect(() => setError(""), [customKcal, ownMacros, carbG, proteinG, fatG, setError]);
 
   // หน้าเว็บคำนวณเพื่อแสดงตัวอย่างเท่านั้น ค่าที่บันทึกจริง server คำนวณใหม่
   const ready = me.sex != null && me.age != null && me.heightCm != null && me.weightKg != null;
@@ -309,15 +317,34 @@ function GoalForm() {
       : null;
   const stale = current?.ok && me.goal && current.targets.kcal !== me.goal.kcal ? current.targets.kcal : null;
 
+  const toggleOwnMacros = (on: boolean) => {
+    setOwnMacros(on);
+    // เริ่มจากค่าที่ระบบแบ่งให้ของพลังงานที่กรอกอยู่ เว้นแต่เคยตั้งเองและยังพอดี
+    if (!on || !customKcal || macrosFit) return;
+    const start = macrosFromKcal(customKcal, mode);
+    setCarbG(start.carbG);
+    setProteinG(start.proteinG);
+    setFatG(start.fatG);
+  };
+
   // refresh = บันทึกซ้ำด้วยการตั้งค่าเดิมที่เคยบันทึกไว้ เพื่อรับค่าประมาณใหม่
   const save = async (refresh = false) => {
     setSaved(false);
     const ok = await run(async () => {
       const base = refresh && s ? { mode: s.mode, activity: s.activity, targetWeightKg: s.targetWeightKg } : { mode, activity, targetWeightKg };
       const parsed = goalSchema.safeParse(
-        refresh || source === "suggested" ? { source: "suggested", ...base } : { source: "custom", ...base, kcal: customKcal },
+        refresh || source === "suggested" ? { source: "suggested", ...base } : { source: "custom", ...base, kcal: customKcal, ...(ownMacros && { macros: { carbG, proteinG, fatG } }) },
       );
-      if (!parsed.success) throw new Error("เป้าหมายพลังงานต้องเป็นจำนวนเต็ม 1,000–10,000 kcal");
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new Error(
+          issue.path[0] !== "macros"
+            ? "เป้าหมายพลังงานต้องเป็นจำนวนเต็ม 1,000–10,000 kcal"
+            : issue.path.length === 1
+              ? issue.message
+              : "กรอกคาร์บ โปรตีน และไขมันเป็นจำนวนเต็ม ไม่เกิน 2,500 g",
+        );
+      }
       setMe(await api<Me>("PUT", "/goals", parsed.data));
       notifyChanged();
     });
@@ -396,7 +423,47 @@ function GoalForm() {
           <Field label="เป้าหมายพลังงานต่อวัน (kcal)">
             <Num value={customKcal} step={1} min={1000} max={10000} onChange={setCustomKcal} />
           </Field>
-          <p className="hint">ระบบแบ่งคาร์บ โปรตีน และไขมันให้ตามสัดส่วนของโหมดที่เลือก</p>
+          <label className="check-row">
+            <input type="checkbox" checked={ownMacros} onChange={(e) => toggleOwnMacros(e.target.checked)} />
+            <span>ตั้งโปรตีน คาร์บ และไขมันเอง</span>
+          </label>
+          {ownMacros ? (
+            <>
+              <div className="macro-fields">
+                <Field label="โปรตีน (g)">
+                  <Num value={proteinG} step={1} min={0} max={2500} onChange={setProteinG} />
+                </Field>
+                <Field label="คาร์บ (g)">
+                  <Num value={carbG} step={1} min={0} max={2500} onChange={setCarbG} />
+                </Field>
+                <Field label="ไขมัน (g)">
+                  <Num value={fatG} step={1} min={0} max={2500} onChange={setFatG} />
+                </Field>
+              </div>
+              {me.weightKg != null && proteinG != null && proteinG > 0 && (
+                <p className="hint">โปรตีนเท่ากับ {fmt(proteinG / me.weightKg, 1)} g ต่อน้ำหนักตัว 1 กก.</p>
+              )}
+              {macros && customKcal != null && (
+                <Notice kind={macrosFit ? "ok" : "info"}>
+                  รวมได้ {fmt(macroKcal(macros))} kcal {macrosFit ? "ใกล้เป้าพลังงานแล้ว" : `ต้องใกล้เป้า ${fmt(customKcal)} kcal จึงจะบันทึกได้`}
+                  {!macrosFit && macrosFitKcal(customKcal, { ...macros, carbG: carbToFit(customKcal, macros.proteinG, macros.fatG) }) && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="link account-inline-btn"
+                        onClick={() => setCarbG(carbToFit(customKcal, macros.proteinG, macros.fatG))}
+                      >
+                        ปรับคาร์บให้พอดี
+                      </button>
+                    </>
+                  )}
+                </Notice>
+              )}
+            </>
+          ) : (
+            <p className="hint">ระบบแบ่งคาร์บ โปรตีน และไขมันให้ตามสัดส่วนของโหมดที่เลือก</p>
+          )}
         </>
       )}
       <Notice>{error}</Notice>

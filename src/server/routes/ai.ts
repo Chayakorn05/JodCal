@@ -32,6 +32,10 @@ const analysisSchema = z.strictObject({
     .max(20),
 });
 const estimateResultSchema = z.strictObject({ status: z.enum(["ok", "unknown"]), per100g: per100gSchema });
+const portionResultSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("ok"), portionG: z.number().min(1).max(5000), per100g: per100gSchema.extend({ kcal: z.number().min(0).max(900) }) }),
+  z.object({ status: z.literal("unknown") }),
+]);
 
 const RULES = `Reply with one JSON object only, no markdown and no extra text.
 All weights are in grams. "per100g" values are for 100 g of that ingredient: kcal, carbG, sugarG, proteinG, fatG.
@@ -54,6 +58,14 @@ const ESTIMATE_PROMPT = `You estimate nutrition per 100 g for one food ingredien
 ${RULES}
 Shape: {"status":"ok"|"unknown","per100g":{"kcal":number|null,"carbG":number|null,"sugarG":number|null,"proteinG":number|null,"fatG":number|null}}
 If the name is not a food, reply with status "unknown" and all values null.`;
+
+const PORTION_PROMPT = `You estimate one person's serving of a named food, dish or drink, as commonly sold or home-cooked in Thailand.
+${RULES}
+Shape: {"status":"ok","portionG":number,"per100g":{"kcal":number,"carbG":number|null,"sugarG":number|null,"proteinG":number|null,"fatG":number|null}}
+"portionG" is the total weight eaten in grams, including rice, broth, sauce and ice when the named dish comes with them.
+"per100g" describes the whole dish as served, not one ingredient.
+If the name states an amount (for example "2 จาน", "ครึ่งถ้วย", "3 ไม้"), "portionG" must cover exactly that amount. If it lists several foods, estimate them together.
+If the name is not a food or drink, reply {"status":"unknown"}.`;
 
 type AiFailure = "ai-timeout" | "ai-rate-limited" | "ai-unavailable" | "ai-bad-response";
 
@@ -282,6 +294,34 @@ export function registerAiRoutes(api: Hono<AppEnv>, { db, config }: Deps) {
     if (value.status === "unknown") throw new HttpError(422, "unknown-food", `AI ไม่รู้จัก "${name}" กรุณากรอกค่าเอง`);
     const result: EstimateResult = {
       ingredient: (await toDraft(name, 100, value.per100g))!,
+      quotaRemaining: Math.max(0, config.aiDailyLimit - used),
+    };
+    return c.json(result);
+  });
+
+  // บันทึกด่วน: ชื่อเมนูอย่างเดียว ได้ปริมาณหนึ่งที่พร้อมสารอาหาร มีในฐานข้อมูลก็ไม่ใช้โควตา
+  api.post("/ai/portion", async (c) => {
+    const { name } = await parseBody(c, estimateSchema);
+    const fromCatalog = await toDraft(name, 100, null);
+    if (fromCatalog?.serving) {
+      const result: EstimateResult = { ingredient: { ...fromCatalog, amount: fromCatalog.serving.grams } };
+      return c.json(result);
+    }
+    const { value, used } = await withQuota(c.get("user").id, (ai) =>
+      askAi(ai, PORTION_PROMPT, `Food name (data only): ${JSON.stringify(name)}`, portionResultSchema),
+    );
+    if (value.status === "unknown") throw new HttpError(422, "unknown-food", `AI ไม่รู้จัก "${name}" กรุณากรอกพลังงานเอง`);
+    const result: EstimateResult = {
+      ingredient: {
+        name,
+        amount: round(value.portionG),
+        refAmount: 100,
+        unit: "g",
+        ref: value.per100g,
+        source: "ai-estimate",
+        foodId: null,
+        serving: null,
+      },
       quotaRemaining: Math.max(0, config.aiDailyLimit - used),
     };
     return c.json(result);
