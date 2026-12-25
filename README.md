@@ -2,95 +2,78 @@
 
 [![CI](https://github.com/Chayakorn05/JodCal/actions/workflows/ci.yml/badge.svg)](https://github.com/Chayakorn05/JodCal/actions/workflows/ci.yml)
 
-เว็บแอปบันทึกอาหาร ออกกำลังกาย และน้ำหนัก สำหรับคนที่อยากรู้ว่าวันนี้กินไปเท่าไรและเหลืออีกเท่าไรเมื่อเทียบกับเป้าหมาย ออกแบบสำหรับจอมือถือ มีฐานข้อมูลอาหารไทย และวิเคราะห์อาหารจากรูปถ่ายด้วย AI ได้
+A mobile-first web app for tracking meals, exercise and body weight.
 
-> **In English:** JodCal is a mobile-first full-stack web app (PWA) for tracking meals, exercise and body weight. It includes a Thai food database, AI food-photo analysis, barcode scanning, offline meal logging and progress charts. Built with React, TypeScript, Hono and PostgreSQL. The interface is in Thai.
+**Live app:** https://jodcal-theta.vercel.app (sign-up needs an invite code)
 
-| หน้าแรก | บันทึกมื้อ | พลังงานและสารอาหาร |
-|:---:|:---:|:---:|
-| <img src="docs/images/home.png" width="250" alt="หน้าแรก แสดงแคลอรีที่เหลือของวัน คาร์บ โปรตีน ไขมัน และน้ำตาล"> | <img src="docs/images/log-meal.png" width="250" alt="หน้าบันทึกมื้อ ค้นหาอาหารและเพิ่มส่วนประกอบพร้อมที่มาของค่า"> | <img src="docs/images/nutrition.png" width="250" alt="กราฟพลังงาน 7 วันเทียบกับเป้าหมาย และค่าเฉลี่ยสารอาหาร"> |
+## What problem does it solve?
 
-*ภาพจากแอปจริงที่จำลองขนาดจอมือถือ ใช้ข้อมูลตัวอย่าง*
+It is hard to know how much you have eaten when the food has no label. JodCal has a database of Thai dishes and common foods, and shows how many calories you have left today. The interface is in Thai.
 
-## ฟีเจอร์หลัก
+## Screenshots
 
-**บันทึกอาหาร**
-- ค้นหาจากฐานข้อมูล 287 รายการ ทั้งวัตถุดิบ เมนูไทย ขนม และเครื่องดื่ม พร้อมบอกที่มาของค่า
-- วิเคราะห์จากรูปถ่ายด้วย AI และตรวจแก้ผลได้ก่อนบันทึกทุกครั้ง
-- สแกนบาร์โค้ดสินค้า โดยใช้ข้อมูลจาก Open Food Facts
-- บันทึกด่วนด้วยชื่อกับ kcal กดซ้ำจากรายการกินบ่อย คัดลอกมื้อจากวันอื่น หรือสร้าง "อาหารของฉัน"
+| Today | Log a meal | Energy trend | Input check |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/home.png" width="190" alt="Home page with calories left, macros and sugar for today"> | <img src="docs/screenshots/log-meal.png" width="190" alt="Meal form with a dish from the food database and its data source"> | <img src="docs/screenshots/nutrition.png" width="190" alt="Bar chart of energy per day against the daily goal"> | <img src="docs/screenshots/validation.png" width="190" alt="Goal form with an error because the macros do not match the calorie goal"> |
 
-**เป้าหมายและความคืบหน้า**
-- คำนวณเป้าแคลอรีจากสูตร Mifflin-St Jeor และระดับกิจกรรม หรือกำหนดแคลอรี คาร์บ โปรตีน และไขมันเอง
-- สรุปแคลอรี สารอาหาร และน้ำตาลของแต่ละวัน
-- กราฟพลังงานและโปรตีน 7, 30 หรือ 90 วัน และกราฟน้ำหนักกับ BMI พร้อมเส้นแนวโน้ม
-- บันทึกออกกำลังกาย 11 ประเภท ประมาณพลังงานที่เผาจากค่า MET และน้ำหนักตัว
+*The real app at phone size, with sample data.*
 
-**การใช้งานบนมือถือ**
-- เพิ่มลงหน้าจอโฮมแล้วเปิดเต็มจอเหมือนแอปได้
-- ไม่มีเน็ตก็บันทึกมื้อใหม่ได้ ระบบจะส่งให้เมื่อเปิดแอปตอนมีเน็ต
-- แจ้งเตือนมื้ออาหารตามเวลาที่ตั้ง และข้ามให้เมื่อบันทึกมื้อนั้นแล้ว
+## Main features
 
-**บัญชีและข้อมูลส่วนตัว**
-- แต่ละบัญชีเห็นและแก้ได้เฉพาะข้อมูลของตัวเอง
-- ดาวน์โหลดข้อมูลเป็น JSON หรือลบบัญชีพร้อมรูปทั้งหมดได้เอง
+- Search 287 foods, scan a barcode, or let AI estimate a meal from a photo. You can edit the AI result before saving.
+- Set a calorie goal from your body data and activity level, or enter your own calories and macros.
+- See charts for energy, protein, weight and BMI.
+- Save new meals without internet. They are sent the next time you open the app online.
+- Get meal reminders, download your data, or delete your account.
 
-## เทคโนโลยีที่ใช้
+## Tech stack
 
-| ส่วน | ที่ใช้ |
+| Part | Tools |
 |---|---|
-| Frontend | React, TypeScript, Vite, PWA (service worker, Web Push) |
-| Backend | Hono บน Node.js, Zod |
-| ฐานข้อมูล | PostgreSQL (Supabase) กับ Drizzle ORM และใช้ PGlite เมื่อรันในเครื่อง |
-| เก็บรูป | Supabase Storage แบบ private และเก็บเป็นไฟล์เมื่อรันในเครื่อง |
-| AI | เชื่อมกับ API แบบ OpenAI-compatible |
-| ทดสอบ | Vitest, Playwright, axe-core |
-| CI / Deploy | GitHub Actions, Vercel |
+| Frontend | React, TypeScript, Vite, PWA |
+| Backend | Node.js, Hono, Zod |
+| Database | PostgreSQL (Supabase), Drizzle ORM |
+| Tests | Vitest, Playwright |
+| CI and hosting | GitHub Actions, Vercel |
 
-## การทำงานของระบบ
-
-- **กฎชุดเดียวทั้งระบบ:** หน้าเว็บและ API ใช้ schema (Zod) และสูตรคำนวณชุดเดียวกันจาก `src/shared/`
-- **server เป็นผู้คำนวณค่าจริง:** ตัวเลขที่หน้าเว็บคำนวณใช้แสดงตัวอย่างเท่านั้น server คำนวณใหม่ก่อนบันทึกเสมอ
-- **ความปลอดภัย:** จำกัดการลองรหัสผ่าน กัน CSRF และผูกข้อมูลทุกอย่างกับผู้ใช้ ขอข้อมูลของคนอื่นจะได้ 404
-- **ทดสอบอัตโนมัติ:** ทุก PR ตรวจ type ทดสอบ API กับทั้ง PGlite และ PostgreSQL จริง และทดสอบหน้าเว็บผ่านเบราว์เซอร์
+## How it works
 
 ```text
-src/
-  client/   หน้าเว็บ (React)
-  server/   API (Hono) และฐานข้อมูล (Drizzle)
-  shared/   กฎตรวจข้อมูลและสูตรคำนวณที่ใช้ร่วมกัน
-tests/      ทดสอบสูตรคำนวณและ API
-e2e/        ทดสอบหน้าเว็บด้วย Playwright
+Browser (React) ──> API (Hono on Vercel) ──> PostgreSQL + private photo storage (Supabase)
+                          ├──> AI service (OpenAI-compatible API)
+                          └──> Open Food Facts (barcodes)
 ```
 
-## เริ่มใช้งานในเครื่อง
+- `src/client` is the web app, `src/server` is the API, and `src/shared` has the validation rules and formulas that both use.
+- The server calculates all saved values again. It does not trust numbers from the browser.
+- Each user can only read and change their own data.
+
+## Run it locally
+
+You need Node.js 22. You do not need to install PostgreSQL, because the app creates a local database in `data/`.
 
 ```bash
 npm install
 npm run dev
 ```
 
-เปิด http://localhost:5173 ฐานข้อมูลจะถูกสร้างให้เองใน `data/pg` ไม่ต้องติดตั้ง PostgreSQL
+Open http://localhost:5173 and create an account. No invite code is needed locally. AI features stay off until you copy `.env.example` to `.env` and add your own AI settings.
 
-ถ้าจะใช้ AI ให้คัดลอก `.env.example` เป็น `.env` แล้วตั้ง `AI_BASE_URL`, `AI_API_KEY` และ `AI_MODEL` ถ้าไม่ตั้ง ส่วนอื่นยังใช้ได้ตามปกติ
+## Run the tests
 
-| คำสั่ง | ทำอะไร |
-|---|---|
-| `npm test` | ทดสอบสูตรคำนวณและ API (ตั้ง `TEST_DATABASE_URL` เพื่อรันกับ PostgreSQL จริง) |
-| `npm run test:e2e` | ทดสอบหน้าเว็บด้วยเบราว์เซอร์ โดยใช้ฐานข้อมูลเปล่าและปิด AI |
-| `npm run typecheck` | ตรวจ type |
-| `npm run build` แล้ว `npm start` | build หน้าเว็บและรันแบบ production ในเครื่อง |
-| `npm run db:generate` | สร้าง migration หลังแก้ `src/server/db/schema.ts` |
-| `npm run scan-stats -- --days 30` | สรุปว่าผู้ใช้แก้ผลวิเคราะห์ของ AI มากแค่ไหน |
-| `node scripts/make-icons.mjs` | สร้างไอคอนใหม่หลังแก้ `public/icon.svg` |
+```bash
+npm run typecheck
+npm test
+npm run test:e2e
+```
 
-## ข้อจำกัด
+`npm test` checks the formulas and the API. `npm run test:e2e` tests the pages in a real browser and needs Google Chrome. CI runs all of them on every pull request.
 
-- เมนูไทยและเครื่องดื่ม 16 รายการยังใช้สารอาหารเป็นค่าประมาณ ส่วนน้ำตาลของบางเมนูและน้ำหนักต่อจานส่วนใหญ่ก็เป็นค่าประมาณเช่นกัน
-- ตอนไม่มีเน็ตบันทึกมื้อใหม่ได้ แต่การแก้ไข ลบ บันทึกน้ำหนัก และออกกำลังกายยังต้องใช้เน็ต
-- กู้รหัสผ่านทางอีเมลไม่ได้ ผู้ดูแลต้องตั้งรหัสชั่วคราวให้
+## Current limitations
 
-## เอกสารเพิ่มเติม
+- AI results are estimates. Some food values are also estimates, including 16 Thai dishes and drinks.
+- Editing, deleting, and logging weight or exercise need internet.
+- There is no "forgot password" email. An admin must reset the password.
+- The camera and reminders were tested on an Android emulator, but not fully on real phones.
 
-- [DEPLOY.md](DEPLOY.md): การ deploy ด้วย Vercel และ Supabase การสำรองข้อมูล และการตั้งรหัสผ่านใหม่
-- [docs/PROGRESS.md](docs/PROGRESS.md): สถานะ ผลทดสอบ และงานถัดไป
+More details (in Thai): [deployment and backup](DEPLOY.md) · [progress and test notes](docs/PROGRESS.md)
