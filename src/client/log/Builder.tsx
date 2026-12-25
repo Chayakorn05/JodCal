@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { scaleNutrients, sumNutrients } from "../../shared/calc";
-import { LIMITS, type MealType } from "../../shared/constants";
+import { LIMITS, MEAL_TYPES, type MealType } from "../../shared/constants";
 import { searchFoods, shortSource } from "../../shared/food-search";
 import { defaultMealName } from "../../shared/meal-name";
 import {
@@ -103,7 +103,10 @@ export function Builder({
   }, [editing, dirty, me.id, mealType, mealDate, name, items, imageId, scanId, photo]);
 
   useEffect(() => {
-    if (focusSearchKey > 0) searchRef.current?.focus();
+    if (focusSearchKey === 0) return;
+    // เปิดจากปุ่มค้นหา: ช่องค้นหาต้องอยู่บนจอ มีที่ให้ผลค้นหา และไม่อยู่ใต้แถบบันทึก
+    searchRef.current?.focus({ preventScroll: true });
+    searchRef.current?.closest(".field")?.scrollIntoView({ block: "start" });
   }, [focusSearchKey]);
 
   useEffect(() => {
@@ -270,7 +273,7 @@ export function Builder({
     <div className="builder">
       <section className="card builder-card">
         <div className="row-between">
-          <h2>{editing ? "แก้ไขมื้ออาหาร" : initialPhoto && me.aiEnabled ? "สแกนอาหาร" : "ใส่ส่วนประกอบ"}</h2>
+          <h2>{editing ? "แก้ไขมื้ออาหาร" : initialPhoto && me.aiEnabled ? "วิเคราะห์รูปอาหาร" : "ใส่ส่วนประกอบ"}</h2>
           <button type="button" className="link" onClick={onClose}>
             {editing ? "ยกเลิกการแก้ไข" : "กลับไปบันทึกด่วน"}
           </button>
@@ -435,25 +438,26 @@ export function Builder({
       <div className="builder-bar">
         <Notice>{error}</Notice>
         {analyzing && <Notice kind="info">กำลังวิเคราะห์รูป… ปกติใช้เวลา 10–20 วินาที</Notice>}
-        {items.length === 0 ? (
-          !error && !analyzing && <span className="muted builder-hint">เพิ่มอาหารอย่างน้อย 1 อย่างเพื่อบันทึกมื้อนี้</span>
-        ) : (
-          <div className="builder-totals">
-            <div className="builder-kcal">
-              <span className="muted">รวม</span>
-              <strong>{fmt(totals.kcal)} kcal</strong>
+        <div className="builder-row">
+          {items.length === 0 ? (
+            !error && !analyzing && <span className="muted builder-hint">เพิ่มอาหารอย่างน้อย 1 อย่างเพื่อบันทึกมื้อนี้</span>
+          ) : (
+            <div className="builder-totals">
+              <div className="builder-kcal">
+                <strong>{fmt(totals.kcal)} kcal</strong>
+                <span className="muted">{MEAL_TYPES[mealType]}</span>
+              </div>
+              {!totals.partial && (
+                <span className="builder-macros">
+                  คาร์บ&nbsp;{fmt(totals.carbG)} · โปรตีน&nbsp;{fmt(totals.proteinG)} · ไขมัน&nbsp;{fmt(totals.fatG)} · น้ำตาล&nbsp;{fmt(totals.sugarG)}&nbsp;g
+                </span>
+              )}
             </div>
-            {!totals.partial && (
-              <span className="builder-macros">
-                คาร์บ {fmt(totals.carbG, 1)} · น้ำตาล {fmt(totals.sugarG, 1)} · โปรตีน {fmt(totals.proteinG, 1)} · ไขมัน{" "}
-                {fmt(totals.fatG, 1)} g
-              </span>
-            )}
-          </div>
-        )}
-        <button type="button" className="primary builder-save" disabled={busy} onClick={save}>
-          {editing ? "บันทึกการแก้ไข" : "บันทึกมื้อนี้"}
-        </button>
+          )}
+          <button type="button" className="primary builder-save" disabled={busy} onClick={save}>
+            {editing ? "บันทึกการแก้ไข" : "บันทึกมื้อนี้"}
+          </button>
+        </div>
       </div>
     </div>
   );

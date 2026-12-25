@@ -107,9 +107,8 @@
   justify-content: flex-start;
   text-align: left;
 }
-.shortcut.snack {
-  background: var(--meal-snack);
-  color: var(--meal-snack-ink);
+.shortcut.plain {
+  background: var(--surface);
 }
 .shortcut.breakfast {
   background: var(--meal-breakfast);
@@ -211,11 +210,11 @@
 .log-item-acts {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: none;
 }
 .log-act {
-  width: 38px;
+  width: 44px;
   min-height: 44px;
   padding: 0;
   border-radius: 12px;
@@ -410,21 +409,28 @@
   border: 1px solid var(--line);
   border-radius: 20px;
   box-shadow: var(--shadow-up);
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+/* ยอดรวมซ้าย ปุ่มขวา ให้แถบเตี้ยที่สุด จะได้ไม่บังฟอร์ม */
+.builder-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .builder-totals {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
 }
 .builder-kcal {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  column-gap: 6px;
   font-variant-numeric: tabular-nums;
 }
 .builder-kcal strong {
@@ -432,7 +438,8 @@
   color: var(--brand-text);
 }
 .builder-macros {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -445,10 +452,17 @@
   display: none;
 }
 .builder-hint {
-  font-size: 0.88rem;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.84rem;
+  line-height: 1.35;
 }
 .builder-save {
-  width: 100%;
+  flex: 1 0 auto;
+}
+.builder-totals + .builder-save,
+.builder-hint + .builder-save {
+  flex: none;
 }
 
 /* ชิปเลือกกิจกรรมและปุ่มลัดระยะเวลาออกกำลังกาย */

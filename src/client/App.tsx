@@ -244,7 +244,7 @@ export function App() {
           </button>
           <button type="button" onClick={() => start({ kind: "barcode" })}>
             <Icon name="barcode" size={24} />
-            สแกน
+            บาร์โค้ด
           </button>
           {tab("account")}
         </div>
@@ -268,7 +268,7 @@ function AddSheet({ open, onClose, onPick, aiEnabled }: { open: boolean; onClose
       <div className="add-grid">
         <label className="button lunch">
           <Icon name="camera" size={26} />
-          {busy ? "กำลังเตรียมรูป…" : HAS_CAMERA_BUTTON ? (aiEnabled ? "ถ่ายรูปให้ AI" : "ถ่ายรูป") : aiEnabled ? "สแกนจากรูป" : "เลือกรูป"}
+          {busy ? "กำลังเตรียมรูป…" : HAS_CAMERA_BUTTON ? (aiEnabled ? "ถ่ายรูปให้ AI" : "ถ่ายรูป") : aiEnabled ? "เลือกรูปให้ AI" : "เลือกรูป"}
           <PhotoInput camera={HAS_CAMERA_BUTTON} disabled={busy} onChange={pickPhoto} />
         </label>
         <button type="button" className="breakfast" onClick={() => onPick({ kind: "search" })}>
