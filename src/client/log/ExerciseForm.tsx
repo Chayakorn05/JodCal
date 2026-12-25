@@ -18,6 +18,7 @@ export function ExerciseForm() {
   const [customKcal, setCustomKcal] = useState<number | null>(null);
   const { busy, error, run } = useAction();
   const metKcal = me.weightKg != null && minutes ? exerciseKcal(EXERCISES[activity].met, me.weightKg, minutes) : null;
+  const burned = customKcal != null ? round(customKcal) : metKcal;
   const canSave = customKcal != null || me.weightKg != null;
 
   const save = () =>
@@ -31,69 +32,75 @@ export function ExerciseForm() {
     });
 
   return (
-    <section className="card log-card">
-      <h2>บันทึกออกกำลังกาย</h2>
-      {me.weightKg == null && (
-        <Notice kind="info">
-          ยังไม่ได้บันทึกน้ำหนัก — กรอกพลังงานที่เผาเอง (เช่น จากนาฬิกา) หรือ <a href="#/progress">ไปบันทึกน้ำหนัก</a> เพื่อให้ระบบคำนวณอัตโนมัติ
-        </Notice>
-      )}
-      <div className="field">
-        <span>กิจกรรม</span>
-        <div className="chip-grid" role="radiogroup" aria-label="กิจกรรม">
-          {(Object.entries(EXERCISES) as [ExerciseKind, (typeof EXERCISES)[ExerciseKind]][]).map(([k, v]) => (
+    <div className="builder">
+      <section className="card log-card">
+        <h2>บันทึกออกกำลังกาย</h2>
+        {me.weightKg == null && (
+          <Notice kind="info">
+            ยังไม่ได้บันทึกน้ำหนัก — กรอกพลังงานที่เผาเอง (เช่น จากนาฬิกา) หรือ <a href="#/progress">ไปบันทึกน้ำหนัก</a> เพื่อให้ระบบคำนวณอัตโนมัติ
+          </Notice>
+        )}
+        <div className="field">
+          <span>กิจกรรม</span>
+          <div className="chip-grid" role="radiogroup" aria-label="กิจกรรม">
+            {(Object.entries(EXERCISES) as [ExerciseKind, (typeof EXERCISES)[ExerciseKind]][]).map(([k, v]) => (
+              <button
+                key={k}
+                type="button"
+                className="chip"
+                role="radio"
+                aria-checked={activity === k}
+                onClick={() => setActivity(k)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="cols">
+          <Field label="ระยะเวลา (นาที)">
+            <Num value={minutes} min={1} max={1440} step={1} onChange={setMinutes} />
+          </Field>
+          <Field label="วันที่">
+            <input type="date" value={day} max={localToday()} onChange={(e) => e.target.value && setDay(e.target.value)} />
+          </Field>
+        </div>
+        <div className="dur-presets" role="group" aria-label="เลือกระยะเวลาด่วน">
+          {DURATION_PRESETS.map((m) => (
             <button
-              key={k}
+              key={m}
               type="button"
-              className="chip"
-              role="radio"
-              aria-checked={activity === k}
-              onClick={() => setActivity(k)}
+              className="chip dur-chip"
+              aria-pressed={minutes === m}
+              onClick={() => setMinutes(m)}
             >
-              {v.label}
+              {m} นาที
             </button>
           ))}
         </div>
-      </div>
-      <div className="cols">
-        <Field label="ระยะเวลา (นาที)">
-          <Num value={minutes} min={1} max={1440} step={1} onChange={setMinutes} />
+        <Field label="พลังงานที่เผา (kcal) — เว้นว่างให้คำนวณอัตโนมัติ">
+          <Num value={customKcal} min={1} max={20000} placeholder="อัตโนมัติ" onChange={setCustomKcal} />
         </Field>
-        <Field label="วันที่">
-          <input type="date" value={day} max={localToday()} onChange={(e) => e.target.value && setDay(e.target.value)} />
-        </Field>
-      </div>
-      <div className="dur-presets" role="group" aria-label="เลือกระยะเวลาด่วน">
-        {DURATION_PRESETS.map((m) => (
-          <button
-            key={m}
-            type="button"
-            className="chip dur-chip"
-            aria-pressed={minutes === m}
-            onClick={() => setMinutes(m)}
-          >
-            {m} นาที
+      </section>
+
+      {/* แถบติดล่างแบบเดียวกับฟอร์มมื้ออาหาร ปุ่มบันทึกจึงเห็นตลอด */}
+      <div className="builder-bar">
+        <Notice>{error}</Notice>
+        <div className="builder-row">
+          {burned != null && (
+            <div className="builder-totals">
+              <div className="builder-kcal">
+                <strong>{fmt(burned)} kcal</strong>
+                <span className="muted">{EXERCISES[activity].label}</span>
+              </div>
+              <span className="builder-macros">{customKcal != null ? "กรอกเอง" : `ประมาณจากน้ำหนัก ${me.weightKg} กก.`}</span>
+            </div>
+          )}
+          <button type="button" className="primary builder-save" disabled={busy || !canSave} onClick={save}>
+            บันทึก
           </button>
-        ))}
+        </div>
       </div>
-      <Field label="พลังงานที่เผา (kcal) — เว้นว่างให้คำนวณอัตโนมัติ">
-        <Num value={customKcal} min={1} max={20000} placeholder="อัตโนมัติ" onChange={setCustomKcal} />
-      </Field>
-      {customKcal != null ? (
-        <p className="totals">
-          เผาผลาญ <strong>{fmt(round(customKcal))} kcal</strong> (กรอกเอง)
-        </p>
-      ) : (
-        metKcal != null && (
-          <p className="totals">
-            เผาผลาญประมาณ <strong>{fmt(metKcal)} kcal</strong> (คิดจากน้ำหนัก {me.weightKg} กก.)
-          </p>
-        )
-      )}
-      <Notice>{error}</Notice>
-      <button type="button" className="primary" disabled={busy || !canSave} onClick={save}>
-        บันทึก
-      </button>
-    </section>
+    </div>
   );
 }

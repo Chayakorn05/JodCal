@@ -193,12 +193,14 @@ export function Builder({
     setInfo("");
     setAiInfo("");
     setAnalyzing(true);
+    const before = new Set(items.map((i) => i.key));
     try {
       const r = await api<AnalyzeResult>("POST", "/ai/analyze", { imageBase64: img, dishName });
       onQuotaRemaining(r.quotaRemaining);
       setScanId(r.scanId);
       setName(r.dishName);
-      setItems(r.ingredients.map((i) => draft(i)));
+      // แทนที่รายการเดิม แต่เก็บสิ่งที่ผู้ใช้เพิ่มเองระหว่างรอ
+      setItems((list) => [...r.ingredients.map((i) => draft(i)), ...list.filter((i) => !before.has(i.key))]);
       setAiInfo(`AI เจอ ${r.ingredients.length} อย่าง กรุณาตรวจชื่อและปริมาณก่อนบันทึก`);
     } finally {
       setAnalyzing(false);
@@ -269,6 +271,9 @@ export function Builder({
 
   const preview = photo ? `data:image/jpeg;base64,${photo}` : imageId ? `/api/images/${imageId}` : null;
 
+  // ระหว่างวิเคราะห์หรือบันทึก ห้ามเปลี่ยนรูป ไม่งั้นผลที่ได้จะไม่ตรงกับรูปบนจอ
+  const photoLabel = busy ? "button disabled" : "button";
+
   return (
     <div className="builder">
       <section className="card builder-card">
@@ -283,19 +288,19 @@ export function Builder({
           {preview && <img src={preview} alt="รูปอาหาร" />}
           <div className="photo-actions">
             {HAS_CAMERA_BUTTON && (
-              <label className="button">
+              <label className={photoLabel}>
                 <Icon name="camera" size={18} />
                 {preview ? "ถ่ายใหม่" : "ถ่ายรูป"}
-                <PhotoInput camera onChange={pickPhoto} />
+                <PhotoInput camera disabled={busy} onChange={pickPhoto} />
               </label>
             )}
-            <label className="button">
+            <label className={photoLabel}>
               <Icon name="image" size={18} />
               {preview ? "เปลี่ยนรูป" : HAS_CAMERA_BUTTON ? "เลือกรูป" : me.aiEnabled ? "เลือกรูปให้ AI วิเคราะห์" : "เพิ่มรูปอาหาร"}
-              <PhotoInput onChange={pickPhoto} />
+              <PhotoInput disabled={busy} onChange={pickPhoto} />
             </label>
             {preview && (
-              <button type="button" className="link" onClick={() => (setPhoto(null), setImageId(null), setScanId(null))}>
+              <button type="button" className="link" disabled={busy} onClick={() => (setPhoto(null), setImageId(null), setScanId(null))}>
                 เอารูปออก
               </button>
             )}

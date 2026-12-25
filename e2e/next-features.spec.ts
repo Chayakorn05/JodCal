@@ -98,7 +98,7 @@ test("ตั้งโปรตีน คาร์บ ไขมันเอง �
   await page.getByRole("button", { name: /เป้าหมาย/ }).first().click();
   await page.getByRole("radio", { name: "กรอกเอง" }).click();
   await page.getByLabel("เป้าหมายพลังงานต่อวัน (kcal)").fill("2400");
-  await page.getByLabel("ตั้งโปรตีน คาร์บ และไขมันเอง").check();
+  await page.getByLabel("ตั้งคาร์บ โปรตีน และไขมันเอง").check();
   await page.getByLabel("โปรตีน (g)").fill("180");
   await expect(page.getByText("ต้องใกล้เป้า 2,400 kcal จึงจะบันทึกได้")).toBeVisible();
   await page.getByRole("button", { name: "บันทึกเป้าหมาย" }).click();

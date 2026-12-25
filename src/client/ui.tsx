@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ChangeEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { isUnlikelyBody } from "../shared/calc";
 import type { MealType } from "../shared/constants";
 import { addDays, relativeThaiDate, localToday } from "../shared/dates";
@@ -37,6 +37,33 @@ export function Field({ label, children }: { label: string; children: ReactNode 
       <span>{label}</span>
       {children}
     </label>
+  );
+}
+
+/** ช่องรหัสผ่านที่กดดูตัวอักษรได้ ปุ่มอยู่นอก label ไม่งั้นชื่อปุ่มจะไปรวมกับชื่อช่อง */
+export function PasswordField({ label, value, onChange, ...rest }: { label: string; value: string; onChange: (v: string) => void; autoComplete: string; required?: boolean }) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <div className="password-box">
+        <input
+          {...rest}
+          id={id}
+          type={shown ? "text" : "password"}
+          value={value}
+          maxLength={128}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <button type="button" className="icon" aria-label={shown ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"} onClick={() => setShown(!shown)}>
+          <Icon name={shown ? "eyeOff" : "eye"} size={20} />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -123,6 +150,8 @@ const ICONS = {
   barcode: "M4 6v12M8 6v12M11 6v12M15 6v12M17 6v12M20 6v12",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
   sparkles: "M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM19 16v5M16.500 18.500h5",
+  eye: "M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  eyeOff: "M4 4l16 16M10 5.700A9.500 9.500 0 0 1 12 5.500c6 0 9.500 6.500 9.500 6.500a17 17 0 0 1-2.800 3.500M6.300 7.300A16.500 16.500 0 0 0 2.500 12S6 18.500 12 18.500a9 9 0 0 0 4-.9M10 10a3 3 0 0 0 4 4",
   bolt: "M13 3 5 14h6l-1 7 8-11h-6z",
   run: "M13 5.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0zM5 12l3-4 5 1-3 5 4 2v5M9 15l-2 3H4M13 9l3 3h3",
   scale: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 11a4 4 0 0 1 8 0zM12 11l1.5-2",
