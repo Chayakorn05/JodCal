@@ -153,6 +153,10 @@
 .quick .grow {
   min-width: 0;
 }
+.quick-ai {
+  justify-self: start;
+  align-self: flex-start;
+}
 
 /* ช่องค้นหาที่มีไอคอนแว่นขยายอยู่ด้านใน */
 .search-box {

@@ -255,7 +255,13 @@ export function MealTab({
             <Notice>{photoAct.error}</Notice>
           </div>
 
-          <QuickAdd mealType={mealType} mealDate={mealDate} focusKey={focusQuickKey} />
+          <QuickAdd
+            mealType={mealType}
+            mealDate={mealDate}
+            focusKey={focusQuickKey}
+            canAskAi={me.aiEnabled && !quotaExhausted}
+            onQuotaRemaining={onQuotaRemaining}
+          />
           <Frequent
             mealType={mealType}
             mealDate={mealDate}

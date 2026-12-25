@@ -1,7 +1,7 @@
 // กฎตรวจข้อมูลชุดเดียว ใช้ร่วมกันทั้งหน้าเว็บและ API
 import { z } from "zod";
 import { ACTIVITY_LEVELS, EXERCISES, GOAL_MODES, INGREDIENT_SOURCES, LIMITS, MEAL_TYPES, UNITS } from "./constants";
-import type { DraftNutrients, GoalTargets, Nutrients, Sex, Totals } from "./calc";
+import { macrosFitKcal, type DraftNutrients, type GoalTargets, type Nutrients, type Sex, type Totals } from "./calc";
 import type { ActivityLevel, ExerciseKind, GoalMode, IngredientSource, MealType, ReminderMealType, Unit } from "./constants";
 import { isValidDate } from "./dates";
 
@@ -51,14 +51,21 @@ const goalBase = {
   activity: z.enum(keys(ACTIVITY_LEVELS)),
   targetWeightKg: weightSchema.nullable(),
 };
+const macroGoal = z.number().int().min(0).max(2500);
 export const goalSchema = z.discriminatedUnion("source", [
   z.object({ source: z.literal("suggested"), ...goalBase }),
-  z.object({
-    source: z.literal("custom"),
-    ...goalBase,
-    // กรอกเองแค่พลังงาน ระบบแบ่งคาร์บ โปรตีน ไขมันตามโหมดให้
-    kcal: z.number().int().min(LIMITS.goalKcalMin).max(LIMITS.goalKcalMax),
-  }),
+  z
+    .object({
+      source: z.literal("custom"),
+      ...goalBase,
+      kcal: z.number().int().min(LIMITS.goalKcalMin).max(LIMITS.goalKcalMax),
+      /** ไม่ส่งมา = ระบบแบ่งคาร์บ โปรตีน ไขมันตามโหมดให้ */
+      macros: z.object({ carbG: macroGoal, proteinG: macroGoal, fatG: macroGoal }).optional(),
+    })
+    .refine((g) => !g.macros || macrosFitKcal(g.kcal, g.macros), {
+      path: ["macros"],
+      message: "คาร์บ โปรตีน และไขมันรวมกันแล้วไม่ใกล้เป้าหมายพลังงาน",
+    }),
 ]);
 
 export const nutrientsSchema = z.object({
@@ -217,6 +224,8 @@ export interface GoalSettings {
   mode: GoalMode;
   activity: ActivityLevel;
   targetWeightKg: number | null;
+  /** ผู้ใช้กำหนดคาร์บ โปรตีน ไขมันเอง (เป้าหมายที่บันทึกก่อนมีตัวเลือกนี้จะไม่มีฟิลด์) */
+  customMacros?: boolean;
   /** ค่าร่างกาย ณ ตอนบันทึกเป้าหมาย ใช้เทียบว่าโปรไฟล์เปลี่ยนไปหรือยัง */
   snapshot: { sex: Sex | null; age: number | null; weightKg: number | null; heightCm: number | null };
   savedAt: number;

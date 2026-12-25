@@ -273,7 +273,13 @@ describe("โปรไฟล์ น้ำหนัก และเป้าห�
     const custom = { source: "custom", mode: "lose", activity: "low", targetWeightKg: 50, kcal: 1500 };
     expect((await call("PUT", "/goals", custom)).json.error.code).toBe("target-bmi-too-low");
     // กรอกเองแค่พลังงาน ระบบแบ่งสารอาหารตามโหมดลดน้ำหนัก (45 / 25 / 30)
-    expect((await call("PUT", "/goals", { ...custom, targetWeightKg: 65 })).json.goal).toMatchObject({ kcal: 1500, carbG: 169, proteinG: 94, fatG: 50 });
+    expect((await call("PUT", "/goals", { ...custom, targetWeightKg: 65 })).json.goal).toMatchObject({ kcal: 1500, carbG: 169, proteinG: 94, fatG: 50, settings: { customMacros: false } });
+
+    // กำหนดสารอาหารเอง: เก็บตามที่กรอก แต่ผลรวมต้องใกล้เป้าพลังงาน
+    const own = { ...custom, targetWeightKg: 65, kcal: 2000, macros: { carbG: 200, proteinG: 150, fatG: 66 } };
+    expect((await call("PUT", "/goals", own)).json.goal).toMatchObject({ kcal: 2000, carbG: 200, proteinG: 150, fatG: 66, settings: { customMacros: true } });
+    expect((await call("PUT", "/goals", { ...own, macros: { carbG: 300, proteinG: 150, fatG: 66 } })).status).toBe(400);
+    expect((await call("GET", "/auth/me")).json.goal.carbG).toBe(200);
   });
 });
 
@@ -581,14 +587,17 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     expect((await call("GET", `/images/${img1}`)).status).toBe(200);
   });
 
-  it("ฐานข้อมูลอาหารมี 227 รายการ คงลำดับเดิม 100 รายการแรก และค้นหาเมนูไทยใหม่ได้", async () => {
-    expect(FOOD_SEED).toHaveLength(227);
+  it("ฐานข้อมูลอาหารมี 287 รายการ คงลำดับเดิม 100 รายการแรก และค้นหาเมนูไทยใหม่ได้", async () => {
+    expect(FOOD_SEED).toHaveLength(287);
     expect(FOOD_SEED[0][0]).toBe("ข้าวสวย");
     expect(FOOD_SEED[27][0]).toBe("มันฝรั่งต้ม");
     // ID ผูกกับตำแหน่ง ถ้าแทรกหรือสลับ มื้อเก่าจะชี้ไปอาหารอื่น
     expect(FOOD_SEED[42][0]).toBe("ข้าวกะเพราหมูสับ");
     expect(FOOD_SEED[99][0]).toBe("เวย์โปรตีน");
-    expect(FOOD_SEED.slice(100).filter((f) => !/usda:\d+/.test(f[4] ?? ""))).toEqual([]);
+    expect(FOOD_SEED[226][0]).toBe("ไวน์แดง");
+    expect(FOOD_SEED.slice(100, 227).filter((f) => !/usda:\d+/.test(f[4] ?? ""))).toEqual([]);
+    // กับข้าวบ้านๆ และขนมไทยต้องมีแหล่งอ้างอิง ยกเว้นผักต้มรวมที่เป็นค่าเฉลี่ย
+    expect(FOOD_SEED.slice(227).filter((f) => !f[4]).map((f) => f[0])).toEqual(["ผักต้มรวม"]);
     // ป้ายแหล่งที่มาต้องไม่อ้าง USDA กับรายการที่ยังไม่ได้ตรวจ
     expect(new Set(USDA_FDC_IDS).size).toBe(28);
     expect(seedSourceNote(27)).toContain("170438");
@@ -600,7 +609,7 @@ describe("อาหาร ออกกำลังกาย และสรุ�
     const sourced = FOOD_SEED.flatMap((f, i) => (f[4] ? [seedSourceNote(i)] : []));
     expect(sourced.filter((n) => !/รหัส \w+/.test(n))).toEqual([]);
 
-    const USDA_ROWS = new Set(FOOD_SEED.slice(100).map((f) => f[0]));
+    const USDA_ROWS = new Set(FOOD_SEED.slice(100, 227).map((f) => f[0]));
     const names = new Set<string>();
     const aliases = new Set<string>();
     for (const [name, list, [kcal, carbG, sugarG, proteinG, fatG], serving] of FOOD_SEED) {
@@ -817,6 +826,33 @@ describe("AI", () => {
     fetchMock.mockResolvedValueOnce(reply({ status: "not-food", dishName: "", ingredients: [] }));
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("not-food");
     expect((await call("POST", "/ai/analyze", { imageBase64: JPEG })).json.error.code).toBe("ai-quota");
+  });
+
+  it("/ai/portion เดาหนึ่งที่จากชื่อเมนู ใช้ฐานข้อมูลก่อน และคืนโควตาเมื่อคำตอบไม่มีพลังงาน", async () => {
+    const { signUp } = setup({ ai, aiDailyLimit: 5 });
+    const call = await signUp("a@example.com");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const known = (await call("POST", "/ai/portion", { name: "แกงส้ม" })).json;
+    expect(known.ingredient).toMatchObject({ name: "แกงส้มผักรวม", amount: 250, source: "food-catalog", ref: { kcal: 31 } });
+    expect(known.quotaRemaining).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const per100g = { kcal: 150, carbG: 20, sugarG: null, proteinG: 7, fatG: 4 };
+    fetchMock.mockResolvedValueOnce(reply({ status: "ok", portionG: 640.4, per100g }));
+    const guess = (await call("POST", "/ai/portion", { name: "ข้าวหน้าปลาไหล 2 จาน" })).json;
+    expect(guess).toMatchObject({ quotaRemaining: 4, ingredient: { name: "ข้าวหน้าปลาไหล 2 จาน", amount: 640, refAmount: 100, unit: "g", source: "ai-estimate", ref: per100g } });
+
+    const noEnergy = { status: "ok", portionG: 100, per100g: { ...per100g, kcal: null } };
+    fetchMock.mockResolvedValueOnce(reply(noEnergy)).mockResolvedValueOnce(reply(noEnergy));
+    expect((await call("POST", "/ai/portion", { name: "ของแปลก" })).json.error.code).toBe("ai-bad-response");
+    fetchMock.mockResolvedValueOnce(reply({ status: "unknown" }));
+    expect((await call("POST", "/ai/portion", { name: "โต๊ะไม้" })).json.error.code).toBe("unknown-food");
+    // แก้วนี้คือครั้งที่ 3 จริง เพราะครั้งที่ล้มเหลวถูกคืน
+    fetchMock.mockResolvedValueOnce(reply({ status: "ok", portionG: 100, per100g }));
+    expect((await call("POST", "/ai/portion", { name: "เมนูใหม่" })).json.quotaRemaining).toBe(2);
   });
 
   it("/ai/estimate ไม่จับคู่ partial alias กับฐานข้อมูล แต่ส่งต่อให้ AI", async () => {

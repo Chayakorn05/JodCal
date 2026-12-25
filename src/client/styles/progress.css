@@ -101,6 +101,9 @@
   fill: var(--brand);
   opacity: 0.9;
 }
+.chart .bar.proteinG {
+  fill: var(--protein);
+}
 .chart .bar.over {
   fill: var(--carb);
 }

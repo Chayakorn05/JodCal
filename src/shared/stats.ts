@@ -37,11 +37,12 @@ export function rangeStats(days: WeeklyDay[], goalKcal: number | null): RangeSta
 }
 
 /** รวมเป็นรายสัปดาห์นับถอยจากวันสุดท้าย แต่ละแท่งคือค่าเฉลี่ยของวันที่มีบันทึก (90 แท่งบนมือถืออ่านไม่ออก) */
-export function weeklyAverages(days: WeeklyDay[]): { from: string; to: string; kcal: number }[] {
-  const out: { from: string; to: string; kcal: number }[] = [];
+export function weeklyAverages(days: WeeklyDay[]): { from: string; to: string; kcal: number; proteinG: number }[] {
+  const out: { from: string; to: string; kcal: number; proteinG: number }[] = [];
   for (let end = days.length; end > 0; end -= 7) {
     const chunk = days.slice(Math.max(0, end - 7), end);
-    out.unshift({ from: chunk[0].date, to: chunk[chunk.length - 1].date, kcal: rangeStats(chunk, null).kcal });
+    const { kcal, proteinG } = rangeStats(chunk, null);
+    out.unshift({ from: chunk[0].date, to: chunk[chunk.length - 1].date, kcal, proteinG });
   }
   return out;
 }

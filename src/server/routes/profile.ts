@@ -40,7 +40,7 @@ export function registerProfileRoutes(api: Hono<AppEnv>, deps: Deps) {
     } else {
       const block = loseModeBlock(input.mode, weightKg, u.heightCm, input.targetWeightKg);
       if (block) throw new HttpError(400, block, GOAL_BLOCK_MESSAGES[block]);
-      targets = macrosFromKcal(input.kcal, input.mode);
+      targets = input.macros ? { kcal: input.kcal, ...input.macros } : macrosFromKcal(input.kcal, input.mode);
     }
 
     const [user] = await db
@@ -55,6 +55,7 @@ export function registerProfileRoutes(api: Hono<AppEnv>, deps: Deps) {
           mode: input.mode,
           activity: input.activity,
           targetWeightKg: input.targetWeightKg,
+          customMacros: input.source === "custom" && input.macros != null,
           snapshot: { sex: u.sex, age: u.age, weightKg, heightCm: u.heightCm },
           savedAt: Date.now(),
         },
