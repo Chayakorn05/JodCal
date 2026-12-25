@@ -178,8 +178,24 @@ input[readonly] {
   gap: 6px;
   min-width: 0;
 }
-.field > span {
+.field > span,
+.field > label {
   font-size: 0.88rem;
+  color: var(--text-2);
+}
+.password-box {
+  position: relative;
+}
+.password-box input {
+  width: 100%;
+  padding-right: 52px;
+}
+.password-box button {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
   color: var(--text-2);
 }
 .cols {

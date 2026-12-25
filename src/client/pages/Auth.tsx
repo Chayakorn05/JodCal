@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { loginSchema, registerSchema, type AuthConfigDto, type Me } from "../../shared/schemas";
 import { api } from "../api";
-import { Field, Notice, useAction } from "../ui";
+import { Field, Notice, PasswordField, useAction } from "../ui";
 
 export function Auth({ onDone }: { onDone: (me: Me) => void }) {
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -45,16 +45,13 @@ export function Auth({ onDone }: { onDone: (me: Me) => void }) {
         <Field label="อีเมล">
           <input type="email" value={form.email} onChange={set("email")} maxLength={254} autoComplete="email" required />
         </Field>
-        <Field label={mode === "register" ? "รหัสผ่าน (8 ตัวขึ้นไป)" : "รหัสผ่าน"}>
-          <input
-            type="password"
-            value={form.password}
-            onChange={set("password")}
-            maxLength={128}
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            required
-          />
-        </Field>
+        <PasswordField
+          label={mode === "register" ? "รหัสผ่าน (8 ตัวขึ้นไป)" : "รหัสผ่าน"}
+          value={form.password}
+          onChange={(password) => setForm({ ...form, password })}
+          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          required
+        />
         {mode === "register" && inviteRequired && (
           <Field label="รหัสเชิญ (ขอจากผู้ดูแล)">
             <input value={form.inviteCode} onChange={set("inviteCode")} maxLength={200} autoComplete="off" autoCapitalize="none" spellCheck={false} required />

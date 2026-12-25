@@ -203,7 +203,10 @@ function EnergySummary({ end: lastDay }: { end: string }) {
   const before = rangeStats(data?.previous ?? [], goal);
   // บันทึกด่วนมีแค่พลังงาน ถ้าทั้งช่วงไม่มีสารอาหารเลย อย่าแสดงเป็น 0 g
   const noMacros = now.loggedDays > 0 && now.carbG + now.proteinG + now.fatG === 0;
-  const diff = Math.round(now.kcal - before.kcal);
+  // กล่องค่าเฉลี่ยต้องเป็นเรื่องเดียวกับกราฟที่เลือก
+  const unit = bars === "kcal" ? "kcal" : "g";
+  const diff = Math.round(now[bars] - before[bars]);
+  const comparable = now.loggedDays > 0 && before.loggedDays > 0 && (bars === "kcal" || before.carbG + before.proteinG + before.fatG > 0);
   const move = (step: 1 | -1) => setEnd((e) => (step > 0 && addDays(e, range) > lastDay ? lastDay : addDays(e, step * range)));
 
   return (
@@ -244,24 +247,26 @@ function EnergySummary({ end: lastDay }: { end: string }) {
           ) : (
             <DayBars days={days} goal={bars === "kcal" ? goal : (me.goal?.proteinG ?? null)} metric={bars} />
           )}
-          <div className="week-avg">
-            <div className="week-avg-main">
-              <span className="week-avg-label">เฉลี่ยวันที่มีบันทึก</span>
-              <strong className="week-avg-num">
-                {fmt(now.kcal)} <span>kcal</span>
-              </strong>
-              <span className="week-avg-label">
-                {now.loggedDays === 0 || before.loggedDays === 0
-                  ? "ไม่มีข้อมูลช่วงก่อนให้เทียบ"
-                  : diff === 0
-                    ? "เท่ากับช่วงก่อน"
-                    : `${diff > 0 ? "มากกว่า" : "น้อยกว่า"}ช่วงก่อน ${fmt(Math.abs(diff))} kcal`}
+          {(bars === "kcal" || !noMacros) && (
+            <div className="week-avg">
+              <div className="week-avg-main">
+                <span className="week-avg-label">{bars === "kcal" ? "เฉลี่ยวันที่มีบันทึก" : "โปรตีนเฉลี่ยวันที่มีบันทึก"}</span>
+                <strong className="week-avg-num">
+                  {fmt(now[bars])} <span>{unit}</span>
+                </strong>
+                <span className="week-avg-label">
+                  {!comparable
+                    ? "ไม่มีข้อมูลช่วงก่อนให้เทียบ"
+                    : diff === 0
+                      ? "เท่ากับช่วงก่อน"
+                      : `${diff > 0 ? "มากกว่า" : "น้อยกว่า"}ช่วงก่อน ${fmt(Math.abs(diff))} ${unit}`}
+                </span>
+              </div>
+              <span className="pill">
+                {now.loggedDays} จาก {days.length} วัน
               </span>
             </div>
-            <span className="pill">
-              {now.loggedDays} จาก {days.length} วัน
-            </span>
-          </div>
+          )}
           <div className="summary-grid">
             {[
               { label: "คาร์บเฉลี่ย", val: now.carbG, goal: me.goal?.carbG, tone: "carb" },

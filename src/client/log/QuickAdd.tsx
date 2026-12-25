@@ -43,6 +43,7 @@ export function QuickAdd({
   // เพิ่มทุกครั้งที่ผู้ใช้พิมพ์ คำตอบที่มาช้ากว่านั้นจึงไม่ทับสิ่งที่เพิ่งกรอก
   const edits = useRef(0);
   const nameRef = useRef<HTMLInputElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   const { busy, error, setError, run } = useAction();
   // แยกจากการบันทึก ระหว่างรอ AI ยังกรอกเองแล้วบันทึกได้
   const ai = useAction();
@@ -75,6 +76,12 @@ export function QuickAdd({
   useEffect(() => {
     if (focusKey > 0) nameRef.current?.focus();
   }, [focusKey]);
+
+  // ผลลัพธ์อยู่ท้ายการ์ด บนมือถือมักตกไปอยู่ใต้เมนูล่าง
+  const message = error || ai.error;
+  useEffect(() => {
+    if (guess || done || message) resultRef.current?.scrollIntoView({ block: "nearest" });
+  }, [guess, done, message]);
 
   const save = () => {
     // Enter ไม่ผ่านปุ่มที่ปิดไว้ จึงต้องกันบันทึกซ้ำเอง
@@ -134,20 +141,22 @@ export function QuickAdd({
           {ai.busy ? "AI กำลังเดา…" : "ไม่รู้แคลอรี ให้ AI เดาจากชื่อ"}
         </button>
       )}
-      {guess && (
-        <Notice kind="info">
-          {guess.source === "ai-estimate" ? "AI เดาให้: " : `จากฐานข้อมูล "${guess.name}": `}
-          {describe(guess)}
-          <br />
-          ถ้าแก้ตัวเลข จะบันทึกเฉพาะพลังงาน
-        </Notice>
-      )}
-      <Notice>{error || ai.error}</Notice>
-      {done && (
-        <Notice kind="ok">
-          {done} <a href="#/home">ดูสรุปวันนี้</a>
-        </Notice>
-      )}
+      <div ref={resultRef} className="quick-result">
+        {guess && (
+          <Notice kind="info">
+            {guess.source === "ai-estimate" ? "AI เดาให้: " : `จากฐานข้อมูล "${guess.name}": `}
+            {describe(guess)}
+            <br />
+            ถ้าแก้ตัวเลข จะบันทึกเฉพาะพลังงาน
+          </Notice>
+        )}
+        <Notice>{message}</Notice>
+        {done && (
+          <Notice kind="ok">
+            {done} <a href="#/home">ดูสรุปวันนี้</a>
+          </Notice>
+        )}
+      </div>
     </section>
   );
 }

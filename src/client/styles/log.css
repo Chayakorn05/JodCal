@@ -123,6 +123,7 @@
   color: var(--meal-lunch-ink);
 }
 .shortcut.disabled,
+.photo-actions .disabled,
 .barcode-dialog .disabled {
   opacity: 0.5;
   pointer-events: none;
@@ -155,6 +156,16 @@
 .quick-ai {
   justify-self: start;
   align-self: flex-start;
+}
+/* เลื่อนมาแล้วต้องพ้นเมนูล่างและปุ่มบวก */
+.quick-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scroll-margin-bottom: calc(110px + env(safe-area-inset-bottom));
+}
+.quick-result:empty {
+  display: none;
 }
 
 /* ช่องค้นหาที่มีไอคอนแว่นขยายอยู่ด้านใน */

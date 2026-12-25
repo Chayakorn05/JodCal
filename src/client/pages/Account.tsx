@@ -26,7 +26,7 @@ import {
   type PushSupportState,
 } from "../push";
 import { clearLocalData } from "../storage";
-import { confirmAction, confirmBody, Field, Icon, Notice, Num, Sheet, useAction, type IconName } from "../ui";
+import { confirmAction, confirmBody, Field, Icon, Notice, Num, PasswordField, Sheet, useAction, type IconName } from "../ui";
 
 type AccountSheet = "profile" | "goal" | "reminders" | "password" | "delete" | null;
 
@@ -425,16 +425,16 @@ function GoalForm() {
           </Field>
           <label className="check-row">
             <input type="checkbox" checked={ownMacros} onChange={(e) => toggleOwnMacros(e.target.checked)} />
-            <span>ตั้งโปรตีน คาร์บ และไขมันเอง</span>
+            <span>ตั้งคาร์บ โปรตีน และไขมันเอง</span>
           </label>
           {ownMacros ? (
             <>
               <div className="macro-fields">
-                <Field label="โปรตีน (g)">
-                  <Num value={proteinG} step={1} min={0} max={2500} onChange={setProteinG} />
-                </Field>
                 <Field label="คาร์บ (g)">
                   <Num value={carbG} step={1} min={0} max={2500} onChange={setCarbG} />
+                </Field>
+                <Field label="โปรตีน (g)">
+                  <Num value={proteinG} step={1} min={0} max={2500} onChange={setProteinG} />
                 </Field>
                 <Field label="ไขมัน (g)">
                   <Num value={fatG} step={1} min={0} max={2500} onChange={setFatG} />
@@ -655,12 +655,8 @@ function PasswordForm({ onCancel }: { onCancel: () => void }) {
         save();
       }}
     >
-      <Field label="รหัสผ่านปัจจุบัน">
-        <input type="password" value={current} maxLength={128} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
-      </Field>
-      <Field label="รหัสผ่านใหม่ (8 ตัวขึ้นไป)">
-        <input type="password" value={next} maxLength={128} autoComplete="new-password" onChange={(e) => setNext(e.target.value)} />
-      </Field>
+      <PasswordField label="รหัสผ่านปัจจุบัน" value={current} autoComplete="current-password" onChange={setCurrent} />
+      <PasswordField label="รหัสผ่านใหม่ (8 ตัวขึ้นไป)" value={next} autoComplete="new-password" onChange={setNext} />
       <Notice>{error}</Notice>
       {saved && <Notice kind="ok">เปลี่ยนรหัสผ่านแล้ว อุปกรณ์อื่นที่เคยเข้าสู่ระบบไว้จะต้องเข้าสู่ระบบใหม่</Notice>}
       <div className="actions">
@@ -705,9 +701,7 @@ function DeleteAccountForm({ onCancel }: { onCancel: () => void }) {
       }}
     >
       <p className="hint">ข้อมูลทั้งหมดรวมถึงมื้ออาหาร น้ำหนัก ออกกำลังกาย อาหารของฉัน และรูปภาพจะถูกลบถาวรและกู้คืนไม่ได้</p>
-      <Field label="รหัสผ่านปัจจุบัน">
-        <input type="password" value={password} maxLength={128} autoComplete="current-password" onChange={(e) => setPassword(e.target.value)} />
-      </Field>
+      <PasswordField label="รหัสผ่านปัจจุบัน" value={password} autoComplete="current-password" onChange={setPassword} />
       <Notice>{error}</Notice>
       <div className="actions">
         <button type="button" className="button" onClick={() => (setPassword(""), setError(""), onCancel())}>

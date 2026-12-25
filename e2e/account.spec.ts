@@ -36,10 +36,10 @@ test("รหัสผ่านผิดเข้าไม่ได้ ออก�
   const { email } = await startWithAccount(page, "account");
   await page.getByRole("button", { name: "ออกจากระบบ" }).click();
   await page.getByLabel("อีเมล").fill(email);
-  await page.getByLabel("รหัสผ่าน").fill("wrong-password");
+  await page.getByLabel("รหัสผ่าน", { exact: true }).fill("wrong-password");
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
   await expect(page.getByText("อีเมลหรือรหัสผ่านไม่ถูกต้อง")).toBeVisible();
-  await page.getByLabel("รหัสผ่าน").fill(PASSWORD);
+  await page.getByLabel("รหัสผ่าน", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
   await expect(page.getByRole("navigation", { name: "เมนูหลัก" })).toBeVisible();
 });
@@ -54,7 +54,7 @@ test("เปลี่ยนรหัสผ่านแล้วใช้รห�
   await page.getByRole("button", { name: "ปิด", exact: true }).click();
   await page.getByRole("button", { name: "ออกจากระบบ" }).click();
   await page.getByLabel("อีเมล").fill(email);
-  await page.getByLabel("รหัสผ่าน").fill("e2e-password-2");
+  await page.getByLabel("รหัสผ่าน", { exact: true }).fill("e2e-password-2");
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
   await expect(page.getByRole("navigation", { name: "เมนูหลัก" })).toBeVisible();
 });
@@ -84,7 +84,20 @@ test("ลบบัญชีต้องยืนยัน และเข้า�
   await page.getByRole("button", { name: "ยืนยันลบบัญชี" }).click();
   await confirmDialog(page, "ลบบัญชี");
   await page.getByLabel("อีเมล").fill(email);
-  await page.getByLabel("รหัสผ่าน").fill(PASSWORD);
+  await page.getByLabel("รหัสผ่าน", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
   await expect(page.getByText("อีเมลหรือรหัสผ่านไม่ถูกต้อง")).toBeVisible();
+});
+
+test("ช่องรหัสผ่านกดดูตัวอักษรได้ และซ่อนไว้ก่อนเสมอ", async ({ page }) => {
+  await page.goto("/");
+  const password = page.getByLabel("รหัสผ่าน", { exact: true });
+  await password.fill("abc12345");
+  await expect(password).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "แสดงรหัสผ่าน" }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await expect(password).toHaveValue("abc12345");
+  await page.screenshot({ path: "test-results/design-password.png" });
+  await page.getByRole("button", { name: "ซ่อนรหัสผ่าน" }).click();
+  await expect(password).toHaveAttribute("type", "password");
 });
