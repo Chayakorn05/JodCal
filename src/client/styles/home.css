@@ -373,11 +373,13 @@
 .item-acts {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
   flex: none;
+  /* ให้ไอคอนยังชิดขอบการ์ด แม้พื้นที่แตะกว้างขึ้น */
+  margin-right: -10px;
 }
 .item-act {
-  width: 36px;
+  width: 44px;
   min-height: 44px;
   padding: 0;
   border-radius: 12px;

@@ -217,6 +217,14 @@ export function MealTab({
         <>
           <div className="shortcuts-wrap">
             <div className={HAS_CAMERA_BUTTON ? "shortcuts four" : "shortcuts"}>
+              {/* ลำดับและสีต้องตรงกับแผงปุ่มบวก (AddSheet ใน App.tsx) */}
+              <label className={`button shortcut lunch${photoDisabled ? " disabled" : ""}`}>
+                <Icon name="camera" size={28} />
+                <span>
+                  {photoAct.busy ? "กำลังเตรียมรูป…" : HAS_CAMERA_BUTTON ? (me.aiEnabled ? "ถ่ายรูปให้ AI" : "ถ่ายรูป") : me.aiEnabled ? "เลือกรูปให้ AI" : "เพิ่มรูป"}
+                </span>
+                <PhotoInput camera={HAS_CAMERA_BUTTON} disabled={photoDisabled} onChange={pickShortcutPhoto} />
+              </label>
               <button type="button" className="shortcut breakfast" onClick={openSearchBuilder}>
                 <Icon name="search" size={28} />
                 <span>ค้นหาอาหาร</span>
@@ -225,15 +233,8 @@ export function MealTab({
                 <Icon name="barcode" size={28} />
                 <span>สแกนบาร์โค้ด</span>
               </button>
-              <label className={`button shortcut lunch${photoDisabled ? " disabled" : ""}`}>
-                <Icon name="camera" size={28} />
-                <span>
-                  {photoAct.busy ? "กำลังเตรียมรูป…" : HAS_CAMERA_BUTTON ? (me.aiEnabled ? "ถ่ายรูปให้ AI" : "ถ่ายรูป") : me.aiEnabled ? "สแกนจากรูป" : "เพิ่มรูป"}
-                </span>
-                <PhotoInput camera={HAS_CAMERA_BUTTON} disabled={photoDisabled} onChange={pickShortcutPhoto} />
-              </label>
               {HAS_CAMERA_BUTTON && (
-                <label className={`button shortcut snack${photoDisabled ? " disabled" : ""}`}>
+                <label className={`button shortcut plain${photoDisabled ? " disabled" : ""}`}>
                   <Icon name="image" size={28} />
                   <span>{me.aiEnabled ? "เลือกรูปให้ AI" : "เลือกรูป"}</span>
                   <PhotoInput disabled={photoDisabled} onChange={pickShortcutPhoto} />

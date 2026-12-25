@@ -217,6 +217,9 @@ export function Home() {
                       <MealIcon type={type} />
                       <h3 className="grow">{MEAL_TYPES[type]}</h3>
                       <strong className="meal-kcal">{fmt(mealKcal)} kcal</strong>
+                      <button type="button" className="icon soft" aria-label={`เพิ่มมื้อ${MEAL_TYPES[type]}`} onClick={() => openAdd(type)}>
+                        <Icon name="plus" size={20} />
+                      </button>
                     </div>
                     <ul className="list">
                       {list.map((m) => (
@@ -231,7 +234,7 @@ export function Home() {
                             <span className="muted meal-meta">
                               {fmt(m.totals.kcal)} kcal
                               {!m.totals.partial &&
-                                ` · คาร์บ ${fmt(m.totals.carbG)} · โปรตีน ${fmt(m.totals.proteinG)} · ไขมัน ${fmt(m.totals.fatG)} g`}
+                                ` · คาร์บ\u00a0${fmt(m.totals.carbG)} · โปรตีน\u00a0${fmt(m.totals.proteinG)} · ไขมัน\u00a0${fmt(m.totals.fatG)}\u00a0g`}
                             </span>
                           </div>
                           <div className="item-acts">

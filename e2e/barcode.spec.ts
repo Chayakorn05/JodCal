@@ -45,7 +45,7 @@ test("สแกนบาร์โค้ดได้ แม้ตัวอ่า�
   );
 
   await startWithAccount(page);
-  await page.getByRole("button", { name: "สแกน", exact: true }).click();
+  await page.getByRole("button", { name: "บาร์โค้ด", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "ชื่อมื้อ" })).toHaveValue("สินค้าทดสอบ", { timeout: 10_000 });
   expect(await page.evaluate(() => (window as unknown as { nativeReads: number }).nativeReads)).toBeGreaterThan(0);
 });
